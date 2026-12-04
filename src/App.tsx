@@ -1,4 +1,5 @@
 import { Component, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import {
   Play,
   Pause,
@@ -23,28 +24,63 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement>(null);
   const [sim, setSim] = useState<Simulation | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
+  const [bootPhase, setBootPhase] = useState("Creating 3D renderer…");
   useEffect(() => {
     if (!mountRef.current) return;
     let instance: Simulation | null = null;
-    try {
-      instance = new Simulation(mountRef.current);
-      instance.start();
-      setSim(instance);
-      setInitError(null);
-      // Boot succeeded — retire the blank-page watchdog.
-      const w = window as unknown as { __luminaBoot?: { stage: string }; __luminaWatchdog?: number };
-      if (w.__luminaBoot) w.__luminaBoot.stage = "running";
-      if (w.__luminaWatchdog) window.clearTimeout(w.__luminaWatchdog);
-      document.getElementById("lumina-load-watchdog")?.remove();
-    } catch (err) {
-      // Never leave the user on a blank white screen — surface the failure.
-      instance?.dispose();
-      setSim(null);
-      setInitError((err as Error)?.message ?? String(err));
-      const w = window as unknown as { __luminaBoot?: { stage: string } };
-      if (w.__luminaBoot) w.__luminaBoot.stage = "sim-init-failed";
-    }
+    let cancelled = false;
+    // Yield a macrotask between boot phases so slow devices paint live
+    // progress instead of a frozen splash — and so a stall is diagnosable.
+    // (setTimeout, not rAF: headless test harnesses never pump rAF.)
+    const nextPaint = () => new Promise<void>((resolve) => setTimeout(resolve, 24));
+
+    const boot = async () => {
+      try {
+        // flushSync: every boot phase after a yield must commit + paint
+        // immediately — a frozen splash on slow phones is the exact bug we
+        // are fixing. (The first update runs inside the effect, where plain
+        // setState already commits with the effect flush.)
+        setBootPhase("Creating 3D renderer…");
+        await nextPaint();
+        if (cancelled) return;
+        instance = new Simulation(mountRef.current!);
+        flushSync(() => setBootPhase("Generating roads, streetlights & vehicle…"));
+        await nextPaint();
+        if (cancelled) {
+          instance.dispose();
+          return;
+        }
+        instance.start();
+        flushSync(() => setBootPhase("Starting render loop…"));
+        await nextPaint();
+        if (cancelled) {
+          instance.dispose();
+          return;
+        }
+        flushSync(() => {
+          setSim(instance);
+          setInitError(null);
+        });
+        // Boot succeeded — retire the blank-page watchdog.
+        const w = window as unknown as { __luminaBoot?: { stage: string }; __luminaWatchdog?: number };
+        if (w.__luminaBoot) w.__luminaBoot.stage = "running";
+        if (w.__luminaWatchdog) window.clearTimeout(w.__luminaWatchdog);
+        document.getElementById("lumina-load-watchdog")?.remove();
+      } catch (err) {
+        // Never leave the user on a blank white screen — surface the failure.
+        instance?.dispose();
+        if (cancelled) return;
+        flushSync(() => {
+          setSim(null);
+          setInitError((err as Error)?.message ?? String(err));
+        });
+        const w = window as unknown as { __luminaBoot?: { stage: string } };
+        if (w.__luminaBoot) w.__luminaBoot.stage = "sim-init-failed";
+      }
+    };
+    void boot();
     return () => {
+      cancelled = true;
       instance?.dispose();
       setSim(null);
     };
@@ -52,7 +88,7 @@ export default function App() {
   return (
     <div className="app-shell relative w-screen select-none overflow-hidden bg-slate-950 text-slate-100">
       <div ref={mountRef} className="absolute inset-0" />
-      {initError ? <FatalError message={initError} /> : sim ? <SimulatorUI sim={sim} /> : <Loading />}
+      {initError ? <FatalError message={initError} /> : sim ? <SimulatorUI sim={sim} /> : <Loading phase={bootPhase} />}
     </div>
   );
 }
@@ -97,13 +133,13 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
   }
 }
 
-function Loading() {
+function Loading({ phase }: { phase: string }) {
   return (
     <div className="absolute inset-0 flex items-center justify-center bg-slate-950">
       <div className="space-y-3 text-center">
         <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-amber-400/25 border-t-amber-300" />
         <div className="text-sm font-medium tracking-wide text-slate-200">Initializing Lumina Drive…</div>
-        <div className="text-xs text-slate-500">Generating deterministic road network &amp; optical fixtures</div>
+        <div className="text-xs text-slate-500">{phase}</div>
       </div>
     </div>
   );

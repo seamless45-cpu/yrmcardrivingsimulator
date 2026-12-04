@@ -25,8 +25,17 @@ export async function runStrictSmoke(): Promise<StrictLog> {
           <App />
         </StrictMode>,
       );
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 60));
     });
+    // Async phased boot: act defers passive effects to its exit, so the boot
+    // only starts there. Drive short act windows until it settles (StrictMode
+    // runs the boot twice; the second run is the live one).
+    const deadline = Date.now() + 5000;
+    while (!host.querySelector("header") && Date.now() < deadline) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 60));
+      });
+    }
     console.error("[strict] mounted");
     log.mounted = !!host.querySelector("header");
     log.hasBrand = (host.textContent ?? "").includes("LUMINA DRIVE");
@@ -65,3 +74,4 @@ export async function runStrictSmoke(): Promise<StrictLog> {
   }
   return log;
 }
+
