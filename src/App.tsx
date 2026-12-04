@@ -1,0 +1,594 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  Play,
+  Pause,
+  PanelRightClose,
+  PanelRightOpen,
+  Camera,
+  Crosshair,
+  Sun,
+  Moon,
+  StepForward,
+  Sparkles,
+  Power,
+  AlertTriangle,
+  X,
+} from "lucide-react";
+import { Simulation, TIME_SCALES } from "./sim/Simulation";
+import { Panels, TABS, type BulbInspectTarget, type TabId } from "./ui/Panels";
+import { Badge, Button } from "./ui/kit";
+import { getVehicle } from "./sim/vehicles";
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const [sim, setSim] = useState<Simulation | null>(null);
+  useEffect(() => {
+    if (!mountRef.current) return;
+    const instance = new Simulation(mountRef.current);
+    instance.start();
+    setSim(instance);
+    return () => {
+      instance.dispose();
+      setSim(null);
+    };
+  }, []);
+  return (
+    <div className="app-shell relative w-screen select-none overflow-hidden bg-slate-950 text-slate-100">
+      <div ref={mountRef} className="absolute inset-0" />
+      {sim ? <SimulatorUI sim={sim} /> : <Loading />}
+    </div>
+  );
+}
+
+function Loading() {
+  return (
+    <div className="absolute inset-0 flex items-center justify-center bg-slate-950">
+      <div className="space-y-3 text-center">
+        <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-amber-400/25 border-t-amber-300" />
+        <div className="text-sm font-medium tracking-wide text-slate-200">Initializing Lumina Drive…</div>
+        <div className="text-xs text-slate-500">Generating deterministic road network &amp; optical fixtures</div>
+      </div>
+    </div>
+  );
+}
+
+function SimulatorUI({ sim }: { sim: Simulation }) {
+  const snap = useSyncExternalStore(sim.subscribe, sim.getSnapshot);
+  const [tab, setTab] = useState<TabId>("vehicle");
+  // Lab drawer starts closed on phones so the controls panel never buries the
+  // scene (and the close button) on first load.
+  const [panelOpen, setPanelOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 768);
+  const [inspectTarget, setInspectTarget] = useState<BulbInspectTarget>({
+    source: "bench",
+    benchId: "v-xenon",
+  });
+
+  // The top bar wraps to multiple rows on narrow screens, so the drawer /
+  // toasts measure its live height instead of using a fixed offset.
+  const headerRef = useRef<HTMLElement>(null);
+  const [headerH, setHeaderH] = useState(60);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const update = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) setHeaderH(Math.ceil(h));
+    };
+    update();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(update);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  const vehicle = getVehicle(snap.vehicleId);
+  const totalFailed = snap.lampFailed + snap.vehicleLampFailed;
+  const isNight = snap.ambient < 0.25;
+
+  const openBulbInspector = (target: BulbInspectTarget) => {
+    setInspectTarget(target);
+    setTab("bulbs");
+    setPanelOpen(true);
+  };
+
+  const quickSpeeds = TIME_SCALES.filter((t) => [1, 10, 60, 600, 3600, 86400, 604800].includes(t.value));
+
+  return (
+    <>
+      {/* Persistent Top Simulation Control Bar */}
+      <header
+        ref={headerRef}
+        className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 bg-gradient-to-b from-black/75 via-black/35 to-transparent p-2.5 pb-7"
+      >
+        {/* Left: Brand + active vehicle quick chip */}
+        <div className="flex items-center gap-2">
+          <div className="rounded-lg border border-amber-400/35 bg-slate-950/80 px-3 py-1.5 backdrop-blur-md">
+            <div className="flex items-center gap-1.5 text-xs font-bold tracking-[0.14em] text-amber-300">
+              <span className="h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]" />
+              LUMINA DRIVE
+            </div>
+            <div className="text-[8.5px] uppercase tracking-[0.2em] text-slate-400">Photometric Lab</div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTab("vehicle");
+              setPanelOpen(true);
+            }}
+            className="pointer-events-auto hidden cursor-pointer rounded-lg border border-white/10 bg-slate-950/75 px-3 py-1.5 text-left backdrop-blur-md transition hover:border-amber-400/40 md:block"
+            title="Open Garage"
+          >
+            <div className="text-[11px] font-semibold text-slate-100">{snap.vehicleName}</div>
+            <div className="text-[9.5px] text-slate-400">
+              {snap.vehicleCategory} · {snap.lampTech}
+            </div>
+          </button>
+        </div>
+
+        {/* Center/Right: Live Time & Simulation Playback Deck */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-slate-950/80 px-2 py-1 backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => sim.setPaused(!snap.paused)}
+              className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border transition ${
+                snap.paused
+                  ? "border-amber-400/70 bg-amber-400/20 text-amber-200"
+                  : "border-white/10 bg-white/5 text-slate-200 hover:bg-white/15"
+              }`}
+              title={snap.paused ? "Resume simulation (K)" : "Pause simulation (K)"}
+            >
+              {snap.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+            </button>
+
+            {snap.paused && (
+              <button
+                type="button"
+                onClick={() => sim.stepMinutes(15)}
+                className="flex h-7 cursor-pointer items-center gap-0.5 rounded-md border border-white/10 bg-white/5 px-1.5 font-mono text-[10px] text-slate-200 hover:bg-white/15"
+                title="Single-step +15 minutes while paused"
+              >
+                <StepForward className="h-3 w-3" /> 15m
+              </button>
+            )}
+
+            <div className="px-1.5 text-right leading-tight">
+              <div className="font-mono text-xs font-semibold text-amber-200">
+                D{snap.day} · {snap.timeLabel}
+              </div>
+              <div className="text-[9px] text-slate-400">
+                {snap.weather} · {snap.fps} fps
+              </div>
+            </div>
+
+            <div className="mx-0.5 hidden h-6 w-px bg-white/10 lg:block" />
+
+            <div className="hidden items-center gap-0.5 lg:flex">
+              {quickSpeeds.map((s) => (
+                <button
+                  key={s.value}
+                  type="button"
+                  onClick={() => sim.setTimeScale(s.value)}
+                  title={s.hint}
+                  className={`cursor-pointer rounded px-1.5 py-1 font-mono text-[10px] font-medium transition ${
+                    snap.timeScale === s.value && !snap.paused
+                      ? "bg-amber-400/25 text-amber-100 ring-1 ring-amber-400/50"
+                      : "text-slate-400 hover:bg-white/10 hover:text-slate-100"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => sim.setTimeOfDay(isNight ? 12 : 21, isNight ? 0 : 30)}
+              className="ml-0.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-white/5 text-slate-200 hover:bg-white/15"
+              title={isNight ? "Jump to Noon (12:00)" : "Jump to Night (21:30)"}
+            >
+              {isNight ? <Sun className="h-3.5 w-3.5 text-amber-300" /> : <Moon className="h-3.5 w-3.5 text-sky-300" />}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-white/12 bg-slate-950/80 px-2.5 text-xs font-medium text-slate-100 backdrop-blur-md transition hover:border-amber-400/40 hover:bg-slate-900/90"
+            onClick={() => setPanelOpen((v) => !v)}
+          >
+            {panelOpen ? <PanelRightClose className="h-4 w-4 text-slate-300" /> : <PanelRightOpen className="h-4 w-4 text-amber-300" />}
+            <span className="hidden sm:inline">{panelOpen ? "Hide Lab" : "Open Lab"}</span>
+            {!panelOpen && totalFailed > 0 && (
+              <span className="rounded-full bg-red-500 px-1.5 text-[9px] font-bold text-white">{totalFailed}</span>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Non-overlapping Top-Left Toast Notifications */}
+      {snap.notifications.length > 0 && (
+        <div
+          className="pointer-events-auto absolute left-2.5 z-30 w-72 max-w-[calc(100vw-1.25rem)] space-y-1"
+          style={{ top: headerH + 6 }}
+        >
+          {snap.notifications.slice(0, 3).map((n) => (
+            <div
+              key={n.id}
+              className={`flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[10.5px] leading-snug shadow-lg backdrop-blur-md ${
+                n.kind === "failure"
+                  ? "border-red-400/45 bg-red-950/85 text-red-100"
+                  : n.kind === "warning"
+                    ? "border-amber-400/45 bg-amber-950/80 text-amber-100"
+                    : "border-white/10 bg-slate-950/80 text-slate-200"
+              }`}
+            >
+              {n.kind === "failure" && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-300" />}
+              <span className="flex-1">{n.text}</span>
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={() => sim.clearNotifications()}
+            className="inline-flex cursor-pointer items-center gap-1 rounded bg-black/55 px-2 py-0.5 text-[9.5px] text-slate-400 hover:text-slate-100"
+          >
+            <X className="h-2.5 w-2.5" /> Dismiss ({snap.notifications.length})
+          </button>
+        </div>
+      )}
+
+      {/* Placement / Repositioning Banner */}
+      {(snap.placement || snap.repositioning) && (
+        <div
+          className="pointer-events-none absolute left-1/2 z-30 -translate-x-1/2 rounded-full border border-amber-400/60 bg-amber-950/90 px-4 py-1.5 text-xs font-medium text-amber-100 shadow-xl backdrop-blur-md"
+          style={{ top: headerH + 8 }}
+        >
+          {snap.repositioning
+            ? "Repositioning fixture: click ground to drop"
+            : `Installing ${snap.placement!.tech.toUpperCase()} (${snap.placement!.fixture}): click ground`}
+          {" · "}Esc to cancel
+        </div>
+      )}
+
+      {/* Right 5-Workspace Inspector Drawer (mobile: full-width sheet that
+          never covers the top bar or the touch driving cluster) */}
+      {panelOpen && (
+        <aside
+          className="lab-panel absolute right-2.5 z-20 flex flex-col overflow-hidden rounded-xl border border-white/12 bg-slate-950/88 shadow-2xl shadow-black/60 backdrop-blur-xl"
+          style={{ "--panel-top": `${headerH + 8}px` } as React.CSSProperties}
+        >
+          <div className="flex items-center justify-between border-b border-white/10 bg-black/40 px-3 py-1.5">
+            <span className="text-[9.5px] font-semibold uppercase tracking-[0.18em] text-slate-400">Control Lab</span>
+            <button
+              type="button"
+              onClick={() => setPanelOpen(false)}
+              aria-label="Close lab panel"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-white/[0.05] text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <nav className="grid grid-cols-5 border-b border-white/10 bg-black/40 p-1">
+            {TABS.map(({ id, label, Icon }) => {
+              const active = tab === id;
+              const showBadge = id === "service" && totalFailed > 0;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setTab(id)}
+                  className={`relative flex cursor-pointer flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-medium transition ${
+                    active
+                      ? "bg-amber-400/18 text-amber-200 ring-1 ring-amber-400/40"
+                      : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-100"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{label}</span>
+                  {showBadge && (
+                    <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-red-500 shadow-[0_0_6px_#ef4444]" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <Panels
+            tab={tab}
+            sim={sim}
+            snap={snap}
+            inspectTarget={inspectTarget}
+            onInspectBulb={openBulbInspector}
+          />
+
+          <footer className="flex items-center justify-between gap-2 border-t border-white/10 bg-black/45 px-3 py-1.5 text-[10px] text-slate-400">
+            <span className="truncate">{snap.statusMessage}</span>
+            <span className="shrink-0 font-mono text-slate-500">{snap.cameraView}</span>
+          </footer>
+        </aside>
+      )}
+
+      {/* Bottom-Left Telemetry & Speedometer HUD (hidden behind touch steer on tiny phones only if crowded, kept sleek) */}
+      <div className="pointer-events-none absolute bottom-3 left-3 z-20 hidden items-end gap-2.5 sm:flex">
+        <div className="rounded-xl border border-white/12 bg-slate-950/82 px-3.5 py-2.5 shadow-xl backdrop-blur-md">
+          <div className="flex items-baseline gap-2">
+            <span className="font-mono text-4xl font-semibold leading-none tracking-tight text-slate-50">
+              {Math.round(Math.abs(snap.speedKmh)).toString().padStart(2, "0")}
+            </span>
+            <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">km/h</span>
+            <span className="ml-auto rounded border border-amber-400/45 bg-amber-400/15 px-2 py-0.5 font-mono text-base font-bold text-amber-200">
+              {snap.gear}
+            </span>
+          </div>
+
+          <div className="mt-1.5 flex items-center gap-2 font-mono text-[10px]">
+            <span className={snap.leftSignal || snap.hazard ? "signal-on text-emerald-300" : "text-slate-700"}>◀</span>
+            <span className={snap.highBeamOn ? "text-sky-300" : snap.lowBeamOn ? "text-emerald-300" : snap.headlightMode === "parking" ? "text-amber-300" : "text-slate-600"}>
+              {snap.flashToPass
+                ? "FLASH"
+                : snap.headlightMode === "low_high"
+                  ? "L+H"
+                  : snap.highBeamOn
+                    ? "HIGH"
+                    : snap.lowBeamOn
+                      ? "LOW"
+                      : snap.headlightMode === "parking"
+                        ? "PRK"
+                        : "OFF"}
+            </span>
+            {snap.fogOn && <span className="text-amber-300">FOG</span>}
+            {snap.handbrake && <span className="text-red-400">HB</span>}
+            {snap.vehicleLampFailed > 0 && <span className="text-orange-400">⚠BULB</span>}
+            <span className={snap.rightSignal || snap.hazard ? "signal-on ml-auto text-emerald-300" : "ml-auto text-slate-700"}>▶</span>
+          </div>
+
+          <div className="mt-2 w-44">
+            <PedalBar label="THR" value={snap.inputThrottle} tone="emerald" />
+            <PedalBar label="BRK" value={snap.inputBrake} tone="red" />
+            <SteerBar value={snap.inputSteer} />
+          </div>
+
+          <div className="mt-1.5 flex items-center justify-between border-t border-white/8 pt-1 font-mono text-[9.5px] text-slate-400">
+            <span>{Math.round(snap.rpm)} rpm</span>
+            <span className={snap.engineRunning ? "text-emerald-300" : "text-amber-300"}>
+              {snap.systemVolts.toFixed(1)}V · {snap.engineRunning ? "RUN" : "ACC"}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom-Center Desktop Quick-Stalk Lighting & Camera Dock (always accessible even when Lab drawer is hidden!) */}
+      <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 hidden -translate-x-1/2 items-center gap-1 rounded-full border border-white/12 bg-slate-950/82 px-2 py-1.5 shadow-xl backdrop-blur-md lg:flex">
+        <DockPill
+          active={snap.engineRunning}
+          onClick={() => sim.setEngineRunning(!snap.engineRunning)}
+          title="Toggle Ignition ACC / Engine RUN (I)"
+        >
+          <Power className="h-3 w-3" /> {snap.engineRunning ? "RUN" : "ACC"}
+        </DockPill>
+        <div className="mx-0.5 h-4 w-px bg-white/10" />
+        <DockPill onClick={() => sim.setTurn("left")} active={snap.leftSignal} title="Left signal (Q)">◀</DockPill>
+        <DockPill onClick={() => sim.cycleHeadlightMode()} active={snap.lowBeamOn || snap.highBeamOn} tone={snap.highBeamOn ? "info" : "amber"} title="Cycle headlight mode (L)">
+          {snap.headlightMode.replace("_", "+").toUpperCase()}
+        </DockPill>
+        <button
+          type="button"
+          title="Hold to flash high beam (G)"
+          className={`flex cursor-pointer select-none items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold transition touch-none ${
+            snap.flashToPass
+              ? "border-sky-300 bg-sky-400/35 text-white"
+              : "border-white/10 bg-white/[0.04] text-sky-200 hover:bg-sky-500/20"
+          }`}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+            sim.setFlashToPass(true);
+          }}
+          onPointerUp={() => sim.setFlashToPass(false)}
+          onPointerCancel={() => sim.setFlashToPass(false)}
+          onLostPointerCapture={() => sim.setFlashToPass(false)}
+        >
+          <Sparkles className="h-3 w-3" /> FLASH
+        </button>
+        {vehicle.fog && (
+          <DockPill onClick={() => sim.setFog(!snap.fogOn)} active={snap.fogOn} title="Front fog lamps (F)">
+            FOG
+          </DockPill>
+        )}
+        <DockPill onClick={() => sim.setHazard(!snap.hazard)} active={snap.hazard} tone="danger" title="Hazard lights (H)">
+          HAZ
+        </DockPill>
+        <DockPill onClick={() => sim.setTurn("right")} active={snap.rightSignal} title="Right signal (E)">▶</DockPill>
+        <div className="mx-0.5 h-4 w-px bg-white/10" />
+        <DockPill onClick={() => sim.cycleCamera()} title="Cycle camera view (C)">
+          <Camera className="h-3 w-3" /> {snap.cameraView.toUpperCase()}
+        </DockPill>
+        <DockPill
+          onClick={() => sim.toggleAimingWall()}
+          active={snap.atAimWall}
+          tone="info"
+          title="Teleport to 15m ECE/SAE Aiming Wall (T)"
+        >
+          <Crosshair className="h-3 w-3" /> {snap.atAimWall ? "ROAD" : "WALL"}
+        </DockPill>
+      </div>
+
+      {/* Hold-Robust Mobile Touch Driving Cluster */}
+      <div className="touch-only absolute inset-x-0 bottom-3 z-30 items-end justify-between gap-2 px-3">
+        <div className="flex gap-2">
+          <TouchButton label="◀" onDown={() => sim.setTouchControl("steerLeft", 1)} onUp={() => sim.setTouchControl("steerLeft", 0)} />
+          <TouchButton label="▶" onDown={() => sim.setTouchControl("steerRight", 1)} onUp={() => sim.setTouchControl("steerRight", 0)} />
+        </div>
+        <div className="flex flex-col items-center gap-1 lg:hidden">
+          <div className="flex gap-1">
+            <MiniTouchChip label="R" active={snap.gear === "R"} onClick={() => sim.trySetGear("R")} />
+            <MiniTouchChip label="P" active={snap.gear === "P"} onClick={() => sim.trySetGear("P")} />
+            <MiniTouchChip label="LGT" active={snap.lowBeamOn || snap.highBeamOn} onClick={() => sim.cycleHeadlightMode()} />
+            <MiniTouchChip label="CAM" active={false} onClick={() => sim.cycleCamera()} />
+          </div>
+          <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[10px] text-amber-200 backdrop-blur">
+            {Math.round(Math.abs(snap.speedKmh))} km/h · {snap.gear}
+          </span>
+        </div>
+        <div className="flex gap-2">
+          <TouchButton label="BRAKE" onDown={() => sim.setTouchControl("brake", 1)} onUp={() => sim.setTouchControl("brake", 0)} />
+          <TouchButton label="GAS" accent onDown={() => sim.setTouchControl("throttle", 1)} onUp={() => sim.setTouchControl("throttle", 0)} />
+        </div>
+      </div>
+
+      <style>{`
+        @keyframes signalBlink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.22; } }
+        .signal-on { animation: signalBlink 0.72s steps(1) infinite; }
+        .touch-only { display: none; }
+        @media (pointer: coarse), (max-width: 767px) {
+          .touch-only { display: flex; }
+        }
+        /* Lab drawer: anchored below the measured top bar height, never
+           overlapping the header controls. Leaves clear space above the
+           mobile touch driving cluster (and the desktop dock). */
+        .lab-panel {
+          top: var(--panel-top, 68px);
+          max-height: calc(100vh - var(--panel-top, 68px) - 2.25rem);
+          max-height: calc(100dvh - var(--panel-top, 68px) - 2.25rem);
+          width: min(372px, calc(100vw - 1.25rem));
+        }
+        @media (pointer: coarse), (max-width: 767px) {
+          .lab-panel {
+            left: 0.625rem;
+            right: 0.625rem;
+            width: auto;
+            max-height: calc(100vh - var(--panel-top, 68px) - 6.75rem);
+            max-height: calc(100dvh - var(--panel-top, 68px) - 6.75rem);
+          }
+        }
+      `}</style>
+    </>
+  );
+}
+
+function DockPill({
+  children,
+  onClick,
+  active,
+  tone = "amber",
+  title,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  active?: boolean;
+  tone?: "amber" | "info" | "danger";
+  title?: string;
+}) {
+  const activeStyle =
+    tone === "info"
+      ? "border-sky-400/70 bg-sky-400/20 text-sky-100"
+      : tone === "danger"
+        ? "border-red-400/70 bg-red-500/25 text-red-100"
+        : "border-amber-400/70 bg-amber-400/20 text-amber-100";
+  return (
+    <button
+      type="button"
+      title={title}
+      onClick={onClick}
+      className={`flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold tracking-wide transition ${
+        active ? activeStyle : "border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/12 hover:text-white"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function MiniTouchChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className={`h-8 min-w-8 touch-none select-none rounded-lg border px-2 text-[10px] font-bold shadow-lg backdrop-blur transition active:scale-95 ${
+        active ? "border-amber-400/75 bg-amber-500/55 text-amber-50" : "border-white/20 bg-slate-900/80 text-slate-200"
+      }`}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => {
+        e.preventDefault();
+        onClick();
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+function PedalBar({ label, value, tone }: { label: string; value: number; tone: "emerald" | "red" }) {
+  const pct = Math.round(Math.max(0, Math.min(1, value)) * 100);
+  const bar = tone === "emerald" ? "bg-emerald-400" : "bg-red-400";
+  return (
+    <div className="mb-1 flex items-center gap-1.5">
+      <span className="w-7 font-mono text-[9px] font-semibold tracking-wider text-slate-500">{label}</span>
+      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+        <div className={`h-full ${bar} transition-[width] duration-75`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function SteerBar({ value }: { value: number }) {
+  const pct = Math.max(-1, Math.min(1, value)) * 50;
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="w-7 font-mono text-[9px] font-semibold tracking-wider text-slate-500">STR</span>
+      <div className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+        <div className="absolute left-1/2 top-0 h-full w-px bg-white/25" />
+        <div
+          className="absolute top-0 h-full rounded-full bg-sky-400 transition-all duration-75"
+          style={pct >= 0 ? { left: "50%", width: `${pct}%` } : { left: `${50 + pct}%`, width: `${-pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function TouchButton({ label, onDown, onUp, accent }: { label: string; onDown: () => void; onUp: () => void; accent?: boolean }) {
+  const activePointer = useRef<number | null>(null);
+  const release = (pointerId: number) => {
+    if (activePointer.current !== pointerId) return;
+    activePointer.current = null;
+    onUp();
+  };
+  return (
+    <button
+      type="button"
+      className={`h-16 min-w-16 touch-none select-none rounded-2xl border px-4 text-sm font-bold shadow-lg backdrop-blur active:scale-95 ${
+        accent ? "border-amber-400/65 bg-amber-500/55 text-amber-50" : "border-white/20 bg-slate-900/75 text-slate-100"
+      }`}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activePointer.current !== null) return;
+        activePointer.current = e.pointerId;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // synthetic pointer
+        }
+        onDown();
+      }}
+      onPointerUp={(e) => {
+        e.preventDefault();
+        release(e.pointerId);
+      }}
+      onPointerCancel={(e) => release(e.pointerId)}
+      onLostPointerCapture={(e) => release(e.pointerId)}
+    >
+      {label}
+    </button>
+  );
+}
+
+export { Badge, Button };
