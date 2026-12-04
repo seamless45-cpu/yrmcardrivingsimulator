@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Component, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   Play,
   Pause,
@@ -22,22 +22,72 @@ import { getVehicle } from "./sim/vehicles";
 export default function App() {
   const mountRef = useRef<HTMLDivElement>(null);
   const [sim, setSim] = useState<Simulation | null>(null);
+  const [initError, setInitError] = useState<string | null>(null);
   useEffect(() => {
     if (!mountRef.current) return;
-    const instance = new Simulation(mountRef.current);
-    instance.start();
-    setSim(instance);
+    let instance: Simulation | null = null;
+    try {
+      instance = new Simulation(mountRef.current);
+      instance.start();
+      setSim(instance);
+      setInitError(null);
+    } catch (err) {
+      // Never leave the user on a blank white screen — surface the failure.
+      instance?.dispose();
+      setSim(null);
+      setInitError((err as Error)?.message ?? String(err));
+    }
     return () => {
-      instance.dispose();
+      instance?.dispose();
       setSim(null);
     };
   }, []);
   return (
     <div className="app-shell relative w-screen select-none overflow-hidden bg-slate-950 text-slate-100">
       <div ref={mountRef} className="absolute inset-0" />
-      {sim ? <SimulatorUI sim={sim} /> : <Loading />}
+      {initError ? <FatalError message={initError} /> : sim ? <SimulatorUI sim={sim} /> : <Loading />}
     </div>
   );
+}
+
+function FatalError({ message }: { message: string }) {
+  const webgl = /webgl|context/i.test(message);
+  return (
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950 p-6">
+      <div className="max-w-md space-y-3 rounded-xl border border-red-400/40 bg-red-950/60 p-5 text-center shadow-2xl">
+        <div className="text-sm font-semibold text-red-100">
+          {webgl ? "WebGL could not be initialized" : "Lumina Drive failed to start"}
+        </div>
+        <p className="text-xs leading-relaxed text-red-200/85">
+          {webgl
+            ? "This device or browser blocked WebGL hardware acceleration, which the simulator needs for its 3D lighting. Try enabling hardware acceleration, updating your browser, or opening the page in a different browser."
+            : "An unexpected error occurred while building the simulation environment."}
+        </p>
+        <code className="block max-h-24 overflow-auto rounded bg-black/50 px-2.5 py-1.5 text-left font-mono text-[10px] text-red-200/90">
+          {message}
+        </code>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="cursor-pointer rounded-lg border border-red-300/50 bg-red-500/25 px-4 py-1.5 text-xs font-semibold text-red-50 transition hover:bg-red-500/40"
+        >
+          Reload simulator
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Converts unexpected React render crashes into a visible panel instead of a blank page. */
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) return <FatalError message={this.state.error.message ?? String(this.state.error)} />;
+    return this.props.children;
+  }
 }
 
 function Loading() {
