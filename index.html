@@ -7,13 +7,35 @@
     <script>
       // Boot watchdog — the page is NEVER allowed to stay blank. If the app
       // has not rendered within the timeout, paint a diagnostic panel with
-      // whatever boot stage / script errors we know about.
+      // boot stage, captured script errors and the browser identity.
       window.__luminaBoot = { stage: "html", errors: [] };
-      window.addEventListener("error", function (e) {
-        window.__luminaBoot.errors.push(String((e && (e.message || (e.error && e.error.stack))) || e));
-      });
+      var pushError = function (detail) {
+        try {
+          window.__luminaBoot.errors.push(String(detail).slice(0, 400));
+        } catch (e) {}
+      };
+      // Capture phase: also catches non-bubbling element errors such as
+      // failed <script src> / <img> loads, which bubble-phase listeners miss.
+      window.addEventListener(
+        "error",
+        function (e) {
+          var t = e && e.target;
+          if (t && t !== window && t.tagName) {
+            pushError(
+              "Failed to load <" +
+                String(t.tagName).toLowerCase() +
+                ">: " +
+                (t.src || t.href || "(inline)") +
+                (e.message ? " — " + e.message : ""),
+            );
+          } else {
+            pushError((e && (e.message || (e.error && e.error.stack))) || e);
+          }
+        },
+        true,
+      );
       window.addEventListener("unhandledrejection", function (e) {
-        window.__luminaBoot.errors.push("unhandledrejection: " + String((e && e.reason) || e));
+        pushError("unhandledrejection: " + ((e && e.reason) || e));
       });
       window.__luminaWatchdog = setTimeout(function () {
         try {
@@ -25,17 +47,28 @@
           panel.id = "lumina-load-watchdog";
           panel.style.cssText =
             "position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:24px;margin:0;font:14px/1.6 ui-sans-serif,system-ui,sans-serif;background:#0b1020;color:#e2e8f0;";
+          var esc = function (s) {
+            return String(s).replace(/[<>&]/g, function (c) {
+              return { "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c];
+            });
+          };
           panel.innerHTML =
-            '<div style="max-width:560px;width:100%;background:#111827;border:1px solid #7f1d1d;border-radius:14px;padding:24px">' +
+            '<div style="max-width:600px;width:100%;background:#111827;border:1px solid #7f1d1d;border-radius:14px;padding:24px">' +
             '<h1 style="margin:0 0 8px;font-size:16px;color:#fecaca">Lumina Drive failed to load</h1>' +
             '<p style="margin:0 0 12px;color:#fca5a5">The page shell loaded but the simulator did not start. Boot stage: <b>' +
-            b.stage +
+            esc(b.stage) +
             "</b>.</p>" +
+            (b.stage === "html" && !b.errors.length
+              ? '<p style="margin:0 0 12px;color:#fca5a5">The application script did not execute at all. This browser or webview may not support JavaScript module scripts, or a security policy blocked the script.</p>'
+              : "") +
             (b.errors.length
               ? '<pre style="white-space:pre-wrap;word-break:break-word;background:#0006;border-radius:8px;padding:10px;font-size:12px;color:#fee2e2">' +
-                String(b.errors.join("\n")).slice(0, 1500).replace(/[<>&]/g, function (c) { return { "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]; }) +
+                esc(b.errors.join("\n")).slice(0, 1500) +
                 "</pre>"
-              : '<p style="color:#fca5a5">No script errors were captured — the module scripts may not have executed at all. Open the browser console for details.</p>') +
+              : '<p style="color:#fca5a5">No script errors were captured.</p>') +
+            '<p style="margin:12px 0 0;color:#94a3b8;font-size:11px;word-break:break-word">Browser: ' +
+            esc(navigator.userAgent || "unknown") +
+            "</p>" +
             '<button onclick="location.reload()" style="margin-top:14px;padding:8px 16px;border-radius:8px;border:1px solid #f87171;background:#7f1d1d;color:#fff;font-weight:600;cursor:pointer">Reload</button>' +
             "</div>";
           document.body.appendChild(panel);
