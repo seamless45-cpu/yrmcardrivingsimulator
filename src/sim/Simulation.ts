@@ -323,6 +323,13 @@ export class Simulation {
 
   private bindEvents(): void {
     window.addEventListener("resize", this.onResize);
+    // Mobile viewports can change without a window resize event (URL bar
+    // state, rotation settle, dynamic viewport). Track the container itself
+    // so the render viewport always seals edge-to-edge with no exposed seam.
+    if (typeof ResizeObserver !== "undefined") {
+      this.containerRO = new ResizeObserver(() => this.onResize());
+      this.containerRO.observe(this.container);
+    }
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
     window.addEventListener("blur", this.clearHeldInputs);
@@ -363,6 +370,8 @@ export class Simulation {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   };
+
+  private containerRO: ResizeObserver | null = null;
 
   private onDoubleClick = () => {
     this.resetLook();
@@ -1677,6 +1686,8 @@ export class Simulation {
       this.shadowPrecompileTimer = null;
     }
     this.renderer.setAnimationLoop(null);
+    this.containerRO?.disconnect();
+    this.containerRO = null;
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);

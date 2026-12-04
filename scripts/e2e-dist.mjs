@@ -47,11 +47,20 @@ if (existsSync(docsIndex) && existsSync(docsBundle) && existsSync(docsCss)) {
   ok("docs bundle is the classic app bundle", dJs.length > 50000 && /createRoot|lumina|Lumina/.test(dJs));
   ok("docs/lumina.css holds the compiled Tailwind theme", dCss.length > 10000 && /color-amber|bg-slate-950/.test(dCss));
   ok("docs/index.html links the stylesheet", /href="\.\/lumina\.css"/.test(dHtml));
+  ok(
+    "docs CSS has no leaked noscript/error-page body styles (would inset the shell)",
+    !/#0b1020/.test(dCss) && !/body\s*\{[^}]*padding/.test(dCss) && !dCss.includes("-->"),
+  );
+  ok("shell CSS pins the app to the full viewport", /\.app-shell\{[^}]*height:\s*100dvh/.test(dCss.replace(/\s+/g, "")));
 }
 const rootHtml = readFileSync(path.join(root, "index.html"), "utf8");
 ok(
   "root index.html self-heals via docs/lumina-app.js fallback",
   rootHtml.includes("__luminaLoadFallback") && rootHtml.includes("docs/lumina-app.js") && rootHtml.includes("docs/lumina.css"),
+);
+ok(
+  "noscript notice uses element styles only (a <style> tag gets hoisted to live CSS)",
+  !/<noscript>[\s\S]*?<style/.test(rootHtml),
 );
 
 // Extract inline scripts; the app bundle is the largest one, the watchdog is small.
