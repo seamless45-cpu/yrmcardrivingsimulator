@@ -489,6 +489,27 @@ export class Simulation {
     this.sun.castShadow = current;
   }
 
+  /**
+   * Warm shader compilation off the boot path. Compiling every material for
+   * both shadow variants synchronously can stall low-end GPUs for minutes and
+   * freeze the "Initializing" screen — defer it to idle time instead.
+   */
+  private shadowPrecompileTimer: ReturnType<typeof setTimeout> | null = null;
+  private scheduleShadowPrecompile(): void {
+    if (this.shadowPrecompileTimer !== null) {
+      clearTimeout(this.shadowPrecompileTimer);
+      this.shadowPrecompileTimer = null;
+    }
+    this.shadowPrecompileTimer = setTimeout(() => {
+      this.shadowPrecompileTimer = null;
+      try {
+        this.precompileShadowVariants();
+      } catch {
+        // Shader warmup is an optimization only — never fatal.
+      }
+    }, 2500);
+  }
+
   private frame = (now: number) => {
     const rawDt = Math.min(0.08, Math.max(0.001, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
@@ -1012,7 +1033,7 @@ export class Simulation {
     this.vehicle.setTrafficSide(this.trafficSide);
     if (!spec.fog) this.fogOn = false;
     if (!spec.autoHeadlights && this.headlightMode === "auto") this.headlightMode = "low";
-    this.precompileShadowVariants();
+    this.scheduleShadowPrecompile();
     this.qualityHoldoff = 1.5;
     this.notify(`Now driving ${spec.name} (${spec.low.bulbCode} / ${spec.high.bulbCode}).`, "info");
     this.emit();
@@ -1060,7 +1081,7 @@ export class Simulation {
     this.lookYaw = 0;
     this.lookPitch = -0.03;
     this.selectedLampId = null;
-    this.precompileShadowVariants();
+    this.scheduleShadowPrecompile();
     this.qualityHoldoff = 1.5;
     if (notify) {
       this.notify(
@@ -1651,6 +1672,10 @@ export class Simulation {
   getSnapshot = (): Snapshot => this.snapshot;
 
   dispose(): void {
+    if (this.shadowPrecompileTimer !== null) {
+      clearTimeout(this.shadowPrecompileTimer);
+      this.shadowPrecompileTimer = null;
+    }
     this.renderer.setAnimationLoop(null);
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("keydown", this.onKeyDown);

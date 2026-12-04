@@ -34,19 +34,24 @@ ok("boot watchdog present in index.html", html.includes("__luminaBoot") && html.
 // ---- GitHub Pages deployment (docs/) ----
 const docsIndex = path.join(root, "docs", "index.html");
 const docsBundle = path.join(root, "docs", "lumina-app.js");
+const docsCss = path.join(root, "docs", "lumina.css");
 ok("docs/index.html exists (Pages shell)", existsSync(docsIndex));
 ok("docs/lumina-app.js exists (Pages bundle)", existsSync(docsBundle));
-if (existsSync(docsIndex) && existsSync(docsBundle)) {
+ok("docs/lumina.css exists (compiled styles)", existsSync(docsCss));
+if (existsSync(docsIndex) && existsSync(docsBundle) && existsSync(docsCss)) {
   const dHtml = readFileSync(docsIndex, "utf8");
   const dJs = readFileSync(docsBundle, "utf8");
+  const dCss = readFileSync(docsCss, "utf8");
   ok("docs/index.html loads ./lumina-app.js as classic script", /<script src="\.\/lumina-app\.js">/.test(dHtml));
   ok("docs/index.html has no module scripts", !/<script\s+type="module"/.test(dHtml));
   ok("docs bundle is the classic app bundle", dJs.length > 50000 && /createRoot|lumina|Lumina/.test(dJs));
+  ok("docs/lumina.css holds the compiled Tailwind theme", dCss.length > 10000 && /color-amber|bg-slate-950/.test(dCss));
+  ok("docs/index.html links the stylesheet", /href="\.\/lumina\.css"/.test(dHtml));
 }
 const rootHtml = readFileSync(path.join(root, "index.html"), "utf8");
 ok(
   "root index.html self-heals via docs/lumina-app.js fallback",
-  rootHtml.includes("__luminaLoadFallback") && rootHtml.includes("docs/lumina-app.js"),
+  rootHtml.includes("__luminaLoadFallback") && rootHtml.includes("docs/lumina-app.js") && rootHtml.includes("docs/lumina.css"),
 );
 
 // Extract inline scripts; the app bundle is the largest one, the watchdog is small.
@@ -77,13 +82,17 @@ function makeDom(markup) {
   } catch (err) {
     dom.window.__luminaBoot?.errors?.push?.(String(err));
   }
-  await new Promise((r) => setTimeout(r, 2500));
+  await new Promise((r) => setTimeout(r, 4000));
   const text = dom.window.document.body.textContent ?? "";
   ok("A: page shows visible content (never blank)", text.trim().length > 40);
   ok("A: app or error panel is visible", /Lumina Drive|LUMINA DRIVE|Initializing|failed to load/i.test(text));
   ok(
     "A: boot advanced past 'html' (script executed)",
     dom.window.__luminaBoot?.stage !== "html",
+  );
+  ok(
+    "A: async boot completed (running or surfaced init error)",
+    ["running", "sim-init-failed"].includes(dom.window.__luminaBoot?.stage),
   );
   dom.window.close();
 }

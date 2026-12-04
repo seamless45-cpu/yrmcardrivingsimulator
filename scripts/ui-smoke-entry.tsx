@@ -33,6 +33,14 @@ async function mount(): Promise<{ root: Root; log: UiLog }> {
     root.render(<App />);
     await new Promise((r) => setTimeout(r, 60));
   });
+  // Async phased boot: act defers passive effects to its exit, so the boot
+  // only starts there. Drive short act windows until it completes.
+  const deadline = Date.now() + 4000;
+  while (!host.querySelector("header") && !host.querySelector("[data-fatal]") && Date.now() < deadline) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+  }
   const log: UiLog = {
     mounted: !!host.querySelector("header"),
     hasBrand: (host.textContent ?? "").includes("LUMINA DRIVE"),

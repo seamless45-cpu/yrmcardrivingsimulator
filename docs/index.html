@@ -45,6 +45,11 @@
         if (window.__luminaFallbackStarted) return;
         window.__luminaFallbackStarted = true;
         window.__luminaBoot.stage = "fallback-loading";
+        var css = document.createElement("link");
+        css.rel = "stylesheet";
+        css.href = "./lumina.css";
+        css.id = "lumina-fallback-css";
+        document.head.appendChild(css);
         var s = document.createElement("script");
         s.src = "./lumina-app.js";
         s.id = "lumina-fallback-bundle";
@@ -118,6 +123,7 @@
   </head>
   <body>
     <div id="root"></div>
+    <link rel="stylesheet" href="./lumina.css" />
     <script src="./lumina-app.js"></script>
   </body>
 </html>
