@@ -31,6 +31,24 @@ const ok = (name, cond) => {
 ok("no <script type=\"module\"> in shipped artifact", !/<script\s+type="module"/.test(html));
 ok("boot watchdog present in index.html", html.includes("__luminaBoot") && html.includes("lumina-load-watchdog"));
 
+// ---- GitHub Pages deployment (docs/) ----
+const docsIndex = path.join(root, "docs", "index.html");
+const docsBundle = path.join(root, "docs", "lumina-app.js");
+ok("docs/index.html exists (Pages shell)", existsSync(docsIndex));
+ok("docs/lumina-app.js exists (Pages bundle)", existsSync(docsBundle));
+if (existsSync(docsIndex) && existsSync(docsBundle)) {
+  const dHtml = readFileSync(docsIndex, "utf8");
+  const dJs = readFileSync(docsBundle, "utf8");
+  ok("docs/index.html loads ./lumina-app.js as classic script", /<script src="\.\/lumina-app\.js">/.test(dHtml));
+  ok("docs/index.html has no module scripts", !/<script\s+type="module"/.test(dHtml));
+  ok("docs bundle is the classic app bundle", dJs.length > 50000 && /createRoot|lumina|Lumina/.test(dJs));
+}
+const rootHtml = readFileSync(path.join(root, "index.html"), "utf8");
+ok(
+  "root index.html self-heals via docs/lumina-app.js fallback",
+  rootHtml.includes("__luminaLoadFallback") && rootHtml.includes("docs/lumina-app.js"),
+);
+
 // Extract inline scripts; the app bundle is the largest one, the watchdog is small.
 const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => ({
   full: m[0],
@@ -77,8 +95,22 @@ function makeDom(markup) {
   const text = dom.window.document.body.textContent ?? "";
   ok("B: watchdog panel appears when app never runs", /Lumina Drive failed to load/.test(text));
   ok(
-    "B: watchdog names the 'html' boot stage",
-    /Boot stage:\s*html/.test(text),
+    "B: watchdog names the boot stage",
+    /Boot stage:\s*(html|fallback-loading|fallback-running)/.test(text),
+  );
+  dom.window.close();
+}
+
+// ---- scenario C: GitHub Pages shell (dev module never runs) -> fallback loads ----
+{
+  const rootShell = rootHtml.replace(/<script type="module"[^>]*><\/script>/, "");
+  const dom = makeDom(rootShell);
+  await new Promise((r) => setTimeout(r, 3500));
+  const fallback = dom.window.document.getElementById("lumina-fallback-bundle");
+  ok("C: prebuilt fallback bundle is injected when the app never boots", fallback !== null);
+  ok(
+    "C: fallback points at docs/lumina-app.js",
+    (fallback && String(fallback.src).endsWith("docs/lumina-app.js")) || false,
   );
   dom.window.close();
 }

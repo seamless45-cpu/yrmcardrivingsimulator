@@ -37,6 +37,38 @@
       window.addEventListener("unhandledrejection", function (e) {
         pushError("unhandledrejection: " + ((e && e.reason) || e));
       });
+      // Prebuilt-bundle fallback: on static hosts (e.g. GitHub Pages) the dev
+      // module script cannot load (raw .tsx is not executable there). Boot the
+      // committed classic bundle instead — instantly on script error, or after
+      // a short grace period if the script silently never ran.
+      window.__luminaLoadFallback = function () {
+        if (window.__luminaFallbackStarted) return;
+        window.__luminaFallbackStarted = true;
+        window.__luminaBoot.stage = "fallback-loading";
+        var s = document.createElement("script");
+        s.src = "docs/lumina-app.js";
+        s.id = "lumina-fallback-bundle";
+        s.onload = function () {
+          window.__luminaBoot.stage = "fallback-running";
+        };
+        s.onerror = function () {
+          pushError("fallback bundle failed: docs/lumina-app.js");
+        };
+        document.body.appendChild(s);
+      };
+      window.addEventListener(
+        "error",
+        function (e) {
+          var t = e && e.target;
+          if (t && t !== window && t.tagName === "SCRIPT" && window.__luminaBoot.stage === "html") {
+            window.__luminaLoadFallback();
+          }
+        },
+        true,
+      );
+      setTimeout(function () {
+        if (window.__luminaBoot.stage === "html") window.__luminaLoadFallback();
+      }, 2500);
       window.__luminaWatchdog = setTimeout(function () {
         try {
           var root = document.getElementById("root");
@@ -86,6 +118,6 @@
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="./src/main.tsx"></script>
   </body>
 </html>
