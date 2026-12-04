@@ -248,7 +248,7 @@ export class Simulation {
 
   constructor(container: HTMLElement) {
     this.container = container;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer = createRenderer();
     this.maxPixelRatio = Math.min(window.devicePixelRatio, 1.5);
     this.pixelRatio = Math.min(0.85, this.maxPixelRatio);
     this.renderer.setPixelRatio(this.pixelRatio);
@@ -1688,6 +1688,28 @@ function hash(s: string): number {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
+}
+
+/**
+ * Create the WebGL renderer, retrying with safer options on constrained
+ * devices/browsers where the preferred context fails. Surfaces a clear error
+ * (instead of a blank screen) when WebGL is unavailable entirely.
+ */
+function createRenderer(): THREE.WebGLRenderer {
+  const attempts: THREE.WebGLRendererParameters[] = [
+    { antialias: true, powerPreference: "high-performance" },
+    { antialias: true, powerPreference: "default" },
+    { antialias: false, powerPreference: "default", failIfMajorPerformanceCaveat: false },
+  ];
+  let lastError: unknown = null;
+  for (const params of attempts) {
+    try {
+      return new THREE.WebGLRenderer(params);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw new Error(`WebGL initialization failed: ${(lastError as Error)?.message ?? lastError}`);
 }
 
 export { LIGHT_MODES, CAMERA_VIEWS };

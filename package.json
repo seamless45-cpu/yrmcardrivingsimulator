@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
     "smoke:ui": "node scripts/ui-smoke.mjs",
-    "test": "npm run typecheck && npm run smoke && npm run smoke:ui"
+    "smoke:strict": "node scripts/ui-smoke-strict.mjs",
+    "test": "npm run typecheck && npm run smoke && npm run smoke:ui && npm run smoke:strict"
   },
   "dependencies": {
     "clsx": "2.1.1",

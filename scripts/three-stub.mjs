@@ -10,6 +10,8 @@ export class WebGLRenderer {
     // back to the pure-Node fake.
     const hasDom = typeof document !== "undefined" && typeof document.createElement === "function";
     this.domElement = hasDom ? document.createElement("canvas") : makeFakeCanvas();
+    // Test hook: allow headless harnesses to find the renderer + animation loop.
+    this.domElement.__renderer = this;
     this.shadowMap = { enabled: false, type: 0, autoUpdate: true, needsUpdate: false };
     this.toneMapping = 0;
     this.toneMappingExposure = 1;
