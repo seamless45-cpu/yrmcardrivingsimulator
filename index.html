@@ -4,6 +4,52 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Lumina Drive — Vehicle & Streetlight Lighting Laboratory</title>
+    <script>
+      // Boot watchdog — the page is NEVER allowed to stay blank. If the app
+      // has not rendered within the timeout, paint a diagnostic panel with
+      // whatever boot stage / script errors we know about.
+      window.__luminaBoot = { stage: "html", errors: [] };
+      window.addEventListener("error", function (e) {
+        window.__luminaBoot.errors.push(String((e && (e.message || (e.error && e.error.stack))) || e));
+      });
+      window.addEventListener("unhandledrejection", function (e) {
+        window.__luminaBoot.errors.push("unhandledrejection: " + String((e && e.reason) || e));
+      });
+      window.__luminaWatchdog = setTimeout(function () {
+        try {
+          var root = document.getElementById("root");
+          if (root && root.childElementCount > 0) return;
+          if (document.getElementById("lumina-load-watchdog")) return;
+          var b = window.__luminaBoot;
+          var panel = document.createElement("div");
+          panel.id = "lumina-load-watchdog";
+          panel.style.cssText =
+            "position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:24px;margin:0;font:14px/1.6 ui-sans-serif,system-ui,sans-serif;background:#0b1020;color:#e2e8f0;";
+          panel.innerHTML =
+            '<div style="max-width:560px;width:100%;background:#111827;border:1px solid #7f1d1d;border-radius:14px;padding:24px">' +
+            '<h1 style="margin:0 0 8px;font-size:16px;color:#fecaca">Lumina Drive failed to load</h1>' +
+            '<p style="margin:0 0 12px;color:#fca5a5">The page shell loaded but the simulator did not start. Boot stage: <b>' +
+            b.stage +
+            "</b>.</p>" +
+            (b.errors.length
+              ? '<pre style="white-space:pre-wrap;word-break:break-word;background:#0006;border-radius:8px;padding:10px;font-size:12px;color:#fee2e2">' +
+                String(b.errors.join("\n")).slice(0, 1500).replace(/[<>&]/g, function (c) { return { "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]; }) +
+                "</pre>"
+              : '<p style="color:#fca5a5">No script errors were captured — the module scripts may not have executed at all. Open the browser console for details.</p>') +
+            '<button onclick="location.reload()" style="margin-top:14px;padding:8px 16px;border-radius:8px;border:1px solid #f87171;background:#7f1d1d;color:#fff;font-weight:600;cursor:pointer">Reload</button>' +
+            "</div>";
+          document.body.appendChild(panel);
+        } catch (e) {
+          /* last resort: keep whatever is on screen */
+        }
+      }, 7000);
+    </script>
+    <noscript>
+      <style>
+        body { margin: 0; background: #0b1020; color: #e2e8f0; font: 14px/1.6 ui-sans-serif, system-ui, sans-serif; padding: 24px; }
+      </style>
+      <p>JavaScript is disabled — Lumina Drive requires JavaScript and WebGL to run.</p>
+    </noscript>
   </head>
   <body>
     <div id="root"></div>

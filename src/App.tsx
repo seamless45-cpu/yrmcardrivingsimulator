@@ -31,11 +31,18 @@ export default function App() {
       instance.start();
       setSim(instance);
       setInitError(null);
+      // Boot succeeded — retire the blank-page watchdog.
+      const w = window as unknown as { __luminaBoot?: { stage: string }; __luminaWatchdog?: number };
+      if (w.__luminaBoot) w.__luminaBoot.stage = "running";
+      if (w.__luminaWatchdog) window.clearTimeout(w.__luminaWatchdog);
+      document.getElementById("lumina-load-watchdog")?.remove();
     } catch (err) {
       // Never leave the user on a blank white screen — surface the failure.
       instance?.dispose();
       setSim(null);
       setInitError((err as Error)?.message ?? String(err));
+      const w = window as unknown as { __luminaBoot?: { stage: string } };
+      if (w.__luminaBoot) w.__luminaBoot.stage = "sim-init-failed";
     }
     return () => {
       instance?.dispose();
@@ -56,7 +63,7 @@ function FatalError({ message }: { message: string }) {
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950 p-6">
       <div className="max-w-md space-y-3 rounded-xl border border-red-400/40 bg-red-950/60 p-5 text-center shadow-2xl">
         <div className="text-sm font-semibold text-red-100">
-          {webgl ? "WebGL could not be initialized" : "Lumina Drive failed to start"}
+          {webgl ? "Lumina Drive — WebGL could not be initialized" : "Lumina Drive failed to start"}
         </div>
         <p className="text-xs leading-relaxed text-red-200/85">
           {webgl

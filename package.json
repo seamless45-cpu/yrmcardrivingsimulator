@@ -11,7 +11,8 @@
     "smoke": "node scripts/smoke.mjs",
     "smoke:ui": "node scripts/ui-smoke.mjs",
     "smoke:strict": "node scripts/ui-smoke-strict.mjs",
-    "test": "npm run typecheck && npm run smoke && npm run smoke:ui && npm run smoke:strict"
+    "smoke:e2e": "npm run build && node scripts/e2e-dist.mjs",
+    "test": "npm run typecheck && npm run smoke && npm run smoke:ui && npm run smoke:strict && npm run smoke:e2e"
   },
   "dependencies": {
     "clsx": "2.1.1",
