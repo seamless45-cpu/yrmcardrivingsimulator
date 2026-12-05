@@ -194,7 +194,7 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
       {/* Persistent Top Simulation Control Bar */}
       <header
         ref={headerRef}
-        className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 bg-gradient-to-b from-black/75 via-black/35 to-transparent p-2.5 pb-7"
+        className="sim-topbar pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 bg-gradient-to-b from-black/75 via-black/35 to-transparent p-2.5 pb-7"
       >
         {/* Left: Brand + active vehicle quick chip */}
         <div className="flex items-center gap-2">
@@ -404,8 +404,9 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
         </aside>
       )}
 
-      {/* Bottom-Left Telemetry & Speedometer HUD (hidden behind touch steer on tiny phones only if crowded, kept sleek) */}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-20 hidden items-end gap-2.5 sm:flex">
+      {/* Bottom-Left Telemetry & Speedometer HUD (hidden whenever the touch
+          driving cluster is shown — it would overlap the steer buttons) */}
+      <div className="hide-on-touch pointer-events-none absolute bottom-3 left-3 z-20 hidden items-end gap-2.5 sm:flex">
         <div className="rounded-xl border border-white/12 bg-slate-950/82 px-3.5 py-2.5 shadow-xl backdrop-blur-md">
           <div className="flex items-baseline gap-2">
             <span className="font-mono text-4xl font-semibold leading-none tracking-tight text-slate-50">
@@ -513,24 +514,25 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
         </DockPill>
       </div>
 
-      {/* Hold-Robust Mobile Touch Driving Cluster */}
-      <div className="touch-only absolute inset-x-0 bottom-3 z-30 items-end justify-between gap-2 px-3">
-        <div className="flex gap-2">
+      {/* Hold-Robust Mobile Touch Driving Cluster (sized to fit 320px+ screens
+          without spilling off the edges) */}
+      <div className="touch-only absolute inset-x-0 bottom-3 z-30 items-end justify-between gap-1.5 px-2">
+        <div className="flex gap-1.5 sm:gap-2">
           <TouchButton label="◀" onDown={() => sim.setTouchControl("steerLeft", 1)} onUp={() => sim.setTouchControl("steerLeft", 0)} />
           <TouchButton label="▶" onDown={() => sim.setTouchControl("steerRight", 1)} onUp={() => sim.setTouchControl("steerRight", 0)} />
         </div>
-        <div className="flex flex-col items-center gap-1 lg:hidden">
-          <div className="flex gap-1">
+        <div className="flex min-w-0 flex-col items-center gap-1 lg:hidden">
+          <div className="flex flex-wrap justify-center gap-1">
             <MiniTouchChip label="R" active={snap.gear === "R"} onClick={() => sim.trySetGear("R")} />
             <MiniTouchChip label="P" active={snap.gear === "P"} onClick={() => sim.trySetGear("P")} />
             <MiniTouchChip label="LGT" active={snap.lowBeamOn || snap.highBeamOn} onClick={() => sim.cycleHeadlightMode()} />
             <MiniTouchChip label="CAM" active={false} onClick={() => sim.cycleCamera()} />
           </div>
-          <span className="rounded bg-black/65 px-2 py-0.5 font-mono text-[10px] text-amber-200 backdrop-blur">
+          <span className="max-w-[34vw] truncate rounded bg-black/65 px-2 py-0.5 font-mono text-[9px] text-amber-200 backdrop-blur sm:text-[10px]">
             {Math.round(Math.abs(snap.speedKmh))} km/h · {snap.gear}
           </span>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-1.5 sm:gap-2">
           <TouchButton label="BRAKE" onDown={() => sim.setTouchControl("brake", 1)} onUp={() => sim.setTouchControl("brake", 0)} />
           <TouchButton label="GAS" accent onDown={() => sim.setTouchControl("throttle", 1)} onUp={() => sim.setTouchControl("throttle", 0)} />
         </div>
@@ -557,8 +559,28 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
             left: 0.625rem;
             right: 0.625rem;
             width: auto;
-            max-height: calc(100vh - var(--panel-top, 68px) - 6.75rem);
-            max-height: calc(100dvh - var(--panel-top, 68px) - 6.75rem);
+            max-height: calc(100vh - var(--panel-top, 68px) - 4.75rem);
+            max-height: calc(100dvh - var(--panel-top, 68px) - 4.75rem);
+          }
+          /* The bottom-left telemetry card would sit on top of the touch
+             steer buttons whenever both are shown. */
+          .hide-on-touch {
+            display: none;
+          }
+        }
+        /* Phone landscape (short viewports): a full-width drawer becomes a
+           squashed strip — dock it as a side sheet and reserve only the real
+           height of the touch cluster so it keeps usable height. */
+        @media (pointer: coarse) and (max-height: 520px) {
+          .lab-panel {
+            left: auto;
+            right: 0.625rem;
+            width: min(340px, 58vw);
+            max-height: calc(100vh - var(--panel-top, 68px) - 4.25rem);
+            max-height: calc(100dvh - var(--panel-top, 68px) - 4.25rem);
+          }
+          .sim-topbar {
+            padding-bottom: 0.5rem;
           }
         }
       `}</style>
@@ -603,7 +625,7 @@ function MiniTouchChip({ label, active, onClick }: { label: string; active: bool
   return (
     <button
       type="button"
-      className={`h-8 min-w-8 touch-none select-none rounded-lg border px-2 text-[10px] font-bold shadow-lg backdrop-blur transition active:scale-95 ${
+      className={`h-7 min-w-7 touch-none select-none rounded-lg border px-1.5 text-[9px] font-bold shadow-lg backdrop-blur transition active:scale-95 sm:h-8 sm:min-w-8 sm:px-2 sm:text-[10px] ${
         active ? "border-amber-400/75 bg-amber-500/55 text-amber-50" : "border-white/20 bg-slate-900/80 text-slate-200"
       }`}
       onContextMenu={(e) => e.preventDefault()}
@@ -656,7 +678,7 @@ function TouchButton({ label, onDown, onUp, accent }: { label: string; onDown: (
   return (
     <button
       type="button"
-      className={`h-16 min-w-16 touch-none select-none rounded-2xl border px-4 text-sm font-bold shadow-lg backdrop-blur active:scale-95 ${
+      className={`h-14 min-w-11 touch-none select-none rounded-2xl border px-2 text-xs font-bold shadow-lg backdrop-blur active:scale-95 sm:h-16 sm:min-w-16 sm:px-4 sm:text-sm ${
         accent ? "border-amber-400/65 bg-amber-500/55 text-amber-50" : "border-white/20 bg-slate-900/75 text-slate-100"
       }`}
       onContextMenu={(e) => e.preventDefault()}
