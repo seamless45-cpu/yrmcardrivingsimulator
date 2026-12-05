@@ -1,0 +1,26 @@
+{
+  "name": "Lumina Drive — Vehicle & Streetlight Lighting Laboratory",
+  "short_name": "Lumina Drive",
+  "description": "Night driving simulator and photometric lighting laboratory: vehicle lamps, streetlights, aiming, weather and maintenance.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#020617",
+  "theme_color": "#020617",
+  "icons": [
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "192x192 512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

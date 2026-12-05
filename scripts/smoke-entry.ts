@@ -183,6 +183,45 @@ export async function runSmoke(): Promise<boolean> {
     sim.setEngineRunning(true);
   });
 
+  step("physics rework: powertrain & tyres", () => {
+    sim.setHandbrake(false);
+    sim.trySetGear("N");
+    sim.setEngineRunning(true);
+    sim.setTouchControl("throttle", 1);
+    for (let i = 0; i < 20; i++) {
+      t += 16;
+      frame(t);
+    }
+    sim.setTouchControl("throttle", 0);
+    const rev = sim.getSnapshot();
+    if (rev.rpm <= 850) throw new Error(`engine did not free-rev in N (rpm ${rev.rpm})`);
+    sim.trySetGear("D");
+    sim.setTouchControl("throttle", 1);
+    for (let i = 0; i < 260; i++) {
+      t += 16;
+      frame(t);
+    }
+    sim.setTouchControl("throttle", 0);
+    const drive = sim.getSnapshot();
+    if (drive.speedKmh <= 5) throw new Error(`car did not accelerate under throttle (${drive.speedKmh} km/h)`);
+    if (drive.gearIndex < 1) throw new Error("gearbox never engaged a forward gear");
+    sim.setTouchControl("brake", 1);
+    for (let i = 0; i < 120; i++) {
+      t += 16;
+      frame(t);
+    }
+    sim.setTouchControl("brake", 0);
+    const stopped = sim.getSnapshot();
+    if (stopped.speedKmh >= drive.speedKmh) throw new Error("brakes did not slow the car");
+  });
+
+  step("horn: press + release", () => {
+    sim.setHorn(true);
+    if (!sim.getSnapshot().hornOn) throw new Error("horn did not engage");
+    sim.setHorn(false);
+    if (sim.getSnapshot().hornOn) throw new Error("horn did not release");
+  });
+
   step("settings: traffic side, density, render mode", () => {
     sim.setTrafficSide("left");
     sim.setEnvironmentDensity(0.5);
