@@ -151,6 +151,43 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
   // Lab drawer starts closed on phones so the controls panel never buries the
   // scene (and the close button) on first load.
   const [panelOpen, setPanelOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 768);
+  const [panelClosing, setPanelClosing] = useState(false);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Spring-motion drawer: open = slide/scale in, close = transition out and
+  // unmount after it lands (transform-based, no keyframes).
+  const openPanel = () => {
+    if (closeTimer.current !== null) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+    setPanelClosing(false);
+    setPanelOpen(true);
+  };
+  const closePanel = () => {
+    if (!panelOpen || panelClosing) return;
+    setPanelClosing(true);
+    closeTimer.current = setTimeout(() => {
+      closeTimer.current = null;
+      setPanelOpen(false);
+      setPanelClosing(false);
+    }, 210);
+  };
+  useEffect(() => {
+    if (!panelOpen) return;
+    const el = panelRef.current;
+    if (!el) return;
+    // Release the entry transform one frame after mount so the transition runs.
+    const t = setTimeout(() => el.classList.remove("lab-panel-enter"), 40);
+    return () => clearTimeout(t);
+  }, [panelOpen]);
+  useEffect(
+    () => () => {
+      if (closeTimer.current !== null) clearTimeout(closeTimer.current);
+    },
+    [],
+  );
   const [inspectTarget, setInspectTarget] = useState<BulbInspectTarget>({
     source: "bench",
     benchId: "v-xenon",
@@ -184,7 +221,7 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
   const openBulbInspector = (target: BulbInspectTarget) => {
     setInspectTarget(target);
     setTab("bulbs");
-    setPanelOpen(true);
+    openPanel();
   };
 
   const quickSpeeds = TIME_SCALES.filter((t) => [1, 10, 60, 600, 3600, 86400, 604800].includes(t.value));
@@ -291,7 +328,7 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
           <button
             type="button"
             className="flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-white/12 bg-slate-950/80 px-2.5 text-xs font-medium text-slate-100 backdrop-blur-md transition hover:border-amber-400/40 hover:bg-slate-900/90"
-            onClick={() => setPanelOpen((v) => !v)}
+            onClick={() => (panelOpen ? closePanel() : openPanel())}
           >
             {panelOpen ? <PanelRightClose className="h-4 w-4 text-slate-300" /> : <PanelRightOpen className="h-4 w-4 text-amber-300" />}
             <span className="hidden sm:inline">{panelOpen ? "Hide Lab" : "Open Lab"}</span>
@@ -309,19 +346,7 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
           style={{ top: headerH + 6 }}
         >
           {snap.notifications.slice(0, 3).map((n) => (
-            <div
-              key={n.id}
-              className={`flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[10.5px] leading-snug shadow-lg backdrop-blur-md ${
-                n.kind === "failure"
-                  ? "border-red-400/45 bg-red-950/85 text-red-100"
-                  : n.kind === "warning"
-                    ? "border-amber-400/45 bg-amber-950/80 text-amber-100"
-                    : "border-white/10 bg-slate-950/80 text-slate-200"
-              }`}
-            >
-              {n.kind === "failure" && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-300" />}
-              <span className="flex-1">{n.text}</span>
-            </div>
+            <ToastCard key={n.id} n={n} />
           ))}
           <button
             type="button"
@@ -350,14 +375,15 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
           never covers the top bar or the touch driving cluster) */}
       {panelOpen && (
         <aside
-          className="lab-panel absolute right-2.5 z-20 flex flex-col overflow-hidden rounded-xl border border-white/12 bg-slate-950/88 shadow-2xl shadow-black/60 backdrop-blur-xl"
+          ref={panelRef}
+          className={`lab-panel lab-panel-enter absolute right-2.5 z-20 flex flex-col overflow-hidden rounded-xl border border-white/12 bg-slate-950/88 shadow-2xl shadow-black/60 backdrop-blur-xl ${panelClosing ? "lab-panel-exit" : ""}`}
           style={{ "--panel-top": `${headerH + 8}px` } as React.CSSProperties}
         >
           <div className="flex items-center justify-between border-b border-white/10 bg-black/40 px-3 py-1.5">
             <span className="text-[9.5px] font-semibold uppercase tracking-[0.18em] text-slate-400">Control Lab</span>
             <button
               type="button"
-              onClick={() => setPanelOpen(false)}
+              onClick={closePanel}
               aria-label="Close lab panel"
               className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-white/[0.05] text-slate-300 transition hover:border-amber-400/50 hover:text-amber-200"
             >
@@ -389,13 +415,30 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
             })}
           </nav>
 
-          <Panels
-            tab={tab}
-            sim={sim}
-            snap={snap}
-            inspectTarget={inspectTarget}
-            onInspectBulb={openBulbInspector}
-          />
+          {/* Tab workspace: keyed so each tab swaps in via a clip-path reveal. */}
+          <div
+            key={tab}
+            ref={(el) => {
+              if (!el) return;
+              const show = () => el.classList.add("shown");
+              const t = setTimeout(show, 90);
+              if (typeof requestAnimationFrame === "function") {
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                  clearTimeout(t);
+                  show();
+                }));
+              }
+            }}
+            className="tab-swap flex min-h-0 flex-1 flex-col"
+          >
+            <Panels
+              tab={tab}
+              sim={sim}
+              snap={snap}
+              inspectTarget={inspectTarget}
+              onInspectBulb={openBulbInspector}
+            />
+          </div>
 
           <footer className="flex items-center justify-between gap-2 border-t border-white/10 bg-black/45 px-3 py-1.5 text-[10px] text-slate-400">
             <span className="truncate">{snap.statusMessage}</span>
@@ -527,6 +570,7 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
             <MiniTouchChip label="P" active={snap.gear === "P"} onClick={() => sim.trySetGear("P")} />
             <MiniTouchChip label="LGT" active={snap.lowBeamOn || snap.highBeamOn} onClick={() => sim.cycleHeadlightMode()} />
             <MiniTouchChip label="CAM" active={false} onClick={() => sim.cycleCamera()} />
+            <HoldChip label="HORN" active={snap.hornOn} onDown={() => sim.setHorn(true)} onUp={() => sim.setHorn(false)} />
           </div>
           <span className="max-w-[34vw] truncate rounded bg-black/65 px-2 py-0.5 font-mono text-[9px] text-amber-200 backdrop-blur sm:text-[10px]">
             {Math.round(Math.abs(snap.speedKmh))} km/h · {snap.gear}
@@ -567,6 +611,40 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
           .hide-on-touch {
             display: none;
           }
+          /* Touch layout: the drawer is a sheet — it springs up, not in. */
+          .lab-panel-enter,
+          .lab-panel-exit {
+            transform: translateY(26px) scale(0.985);
+          }
+        }
+        /* Motion: spring-damped transform/clip transitions (no keyframes,
+           no fades — movement does the talking). */
+        .lab-panel {
+          transition: transform 0.34s cubic-bezier(0.2, 1.18, 0.32, 1);
+        }
+        .lab-panel-enter {
+          transform: translateX(26px) scale(0.975);
+        }
+        .lab-panel-exit {
+          transform: translateX(26px) scale(0.975);
+          transition-duration: 0.19s;
+          transition-timing-function: cubic-bezier(0.42, 0, 0.9, 0.35);
+        }
+        .tab-swap {
+          transform: translateY(10px);
+          clip-path: inset(0 0 100% 0);
+          transition: transform 0.32s cubic-bezier(0.2, 1.15, 0.35, 1), clip-path 0.32s cubic-bezier(0.2, 1.15, 0.35, 1);
+        }
+        .tab-swap.shown {
+          transform: translateY(0);
+          clip-path: inset(0 0 0 0);
+        }
+        .toast-card {
+          transform: translateX(-118%);
+        }
+        .toast-card.toast-in {
+          transform: translateX(0);
+          transition: transform 0.38s cubic-bezier(0.2, 1.15, 0.35, 1);
         }
         /* Phone landscape (short viewports): a full-width drawer becomes a
            squashed strip — dock it as a side sheet and reserve only the real
@@ -617,6 +695,69 @@ function DockPill({
       }`}
     >
       {children}
+    </button>
+  );
+}
+
+/** Slide-in toast card: enters from the left on a springy transform. */
+function ToastCard({ n }: { n: { id: number; text: string; kind: "failure" | "info" | "warning" } }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const t = setTimeout(() => ref.current?.classList.add("toast-in"), 16);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className={`toast-card flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[10.5px] leading-snug shadow-lg backdrop-blur-md ${
+        n.kind === "failure"
+          ? "border-red-400/45 bg-red-950/85 text-red-100"
+          : n.kind === "warning"
+            ? "border-amber-400/45 bg-amber-950/80 text-amber-100"
+            : "border-white/10 bg-slate-950/80 text-slate-200"
+      }`}
+    >
+      {n.kind === "failure" && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-300" />}
+      <span className="flex-1">{n.text}</span>
+    </div>
+  );
+}
+
+/** Momentary hold chip (horn): sounds while pressed. */
+function HoldChip({ label, active, onDown, onUp }: { label: string; active: boolean; onDown: () => void; onUp: () => void }) {
+  const activePointer = useRef<number | null>(null);
+  const release = (pointerId: number) => {
+    if (activePointer.current !== pointerId) return;
+    activePointer.current = null;
+    onUp();
+  };
+  return (
+    <button
+      type="button"
+      className={`h-7 min-w-7 touch-none select-none rounded-lg border px-1.5 text-[9px] font-bold shadow-lg backdrop-blur transition active:scale-95 sm:h-8 sm:min-w-8 sm:px-2 sm:text-[10px] ${
+        active ? "border-amber-400/75 bg-amber-500/55 text-amber-50" : "border-white/20 bg-slate-900/80 text-slate-200"
+      }`}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activePointer.current !== null) return;
+        activePointer.current = e.pointerId;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // synthetic pointer
+        }
+        onDown();
+      }}
+      onPointerUp={(e) => {
+        e.preventDefault();
+        release(e.pointerId);
+      }}
+      onPointerCancel={(e) => release(e.pointerId)}
+      onLostPointerCapture={(e) => release(e.pointerId)}
+    >
+      {label}
     </button>
   );
 }

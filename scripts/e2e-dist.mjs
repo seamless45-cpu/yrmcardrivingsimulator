@@ -63,6 +63,29 @@ ok(
   !/<noscript>[\s\S]*?<style/.test(rootHtml),
 );
 
+// ---- PWA artifacts (manifest + service worker + icon) ----
+const pwaFiles = ["manifest.webmanifest", "sw.js", "icons/icon-512.png"];
+for (const f of pwaFiles) {
+  ok(`docs/${f} exists (PWA)`, existsSync(path.join(root, "docs", f)));
+  ok(`root ${f} exists (PWA root-page context)`, existsSync(path.join(root, f)));
+}
+ok(
+  "root index.html links the web manifest + theme color",
+  /rel="manifest"/.test(rootHtml) && rootHtml.includes("manifest.webmanifest") && rootHtml.includes("theme-color"),
+);
+const swJs = readFileSync(path.join(root, "public", "sw.js"), "utf8");
+ok(
+  "service worker caches the shell via sub-path-safe relative URLs",
+  swJs.includes('"./lumina-app.js"') && swJs.includes('"./index.html"') && !swJs.includes("https://") && !swJs.includes("http://"),
+);
+const manifest = JSON.parse(readFileSync(path.join(root, "public", "manifest.webmanifest"), "utf8"));
+ok(
+  "manifest declares standalone display + 512px icon",
+  manifest.display === "standalone" &&
+    Array.isArray(manifest.icons) &&
+    manifest.icons.some((i) => String(i.sizes).includes("512x512")),
+);
+
 // Extract inline scripts; the app bundle is the largest one, the watchdog is small.
 const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => ({
   full: m[0],

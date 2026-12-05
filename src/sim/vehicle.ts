@@ -18,7 +18,7 @@ import {
   type LampUnit,
 } from "./lamps";
 import type { RoadIndex } from "./roadgen";
-import { beamPatternTexture, createInstrumentTexture, glareTexture, reflectionStreakTexture, type InstrumentState } from "./textures";
+import { beamPatternTexture, createInstrumentTexture, glareTexture, reflectionStreakTexture, streetPoolTexture, type InstrumentState } from "./textures";
 import { createBulbModel, type BulbRig } from "./bulbModels";
 import type { Rng } from "./rng";
 import { LUX } from "./photometry";
@@ -159,6 +159,8 @@ export class Vehicle {
   private signalSegments: SignalSegment[] = [];
   private rearEmitters: RearEmitter[] = [];
   private frontEmitters: FrontEmitter[] = [];
+  /** Additive ground light pools (front beam wash + rear brake wash). */
+  private groundPools: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; kind: "front" | "rear" }[] = [];
   private bulbRigs: { rig: BulbRig; primary: keyof VehicleLampState; secondary?: keyof VehicleLampState }[] = [];
   private cones: VolumetricCone[] = [];
   private glares: GlareSprite[] = [];
@@ -822,6 +824,41 @@ export class Vehicle {
     const lowConeGeo = beamConeGeometry(0.11, 2.2, 16);
     const highConeGeo = beamConeGeometry(0.1, 1.9, 28);
     const fogConeGeo = beamConeGeometry(0.08, 1.7, 10);
+
+    // --- Additive ground light pools: a wide warm wash under the beam throw
+    // and a red wash behind the car for braking — the "wet asphalt" glow.
+    const poolGeo = new THREE.PlaneGeometry(1, 1);
+    const frontPoolMat = new THREE.MeshBasicMaterial({
+      map: streetPoolTexture(),
+      color: 0xffe2b0,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const frontPool = new THREE.Mesh(poolGeo, frontPoolMat);
+    frontPool.rotation.x = -Math.PI / 2;
+    frontPool.scale.set(9.5, 24, 1);
+    frontPool.position.set(0, 0.022, frontZ + 10.5);
+    parent.add(frontPool);
+    this.groundPools.push({ mesh: frontPool, mat: frontPoolMat, kind: "front" });
+
+    const rearPoolMat = new THREE.MeshBasicMaterial({
+      map: streetPoolTexture(),
+      color: 0xff2418,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const rearPool = new THREE.Mesh(poolGeo, rearPoolMat);
+    rearPool.rotation.x = -Math.PI / 2;
+    rearPool.scale.set(7, 13, 1);
+    rearPool.position.set(0, 0.022, rearZ - 5.5);
+    parent.add(rearPool);
+    this.groundPools.push({ mesh: rearPool, mat: rearPoolMat, kind: "rear" });
 
     for (const sideNum of [-1, 1] as const) {
       const side: "left" | "right" = sideNum < 0 ? "left" : "right";
@@ -1605,6 +1642,17 @@ export class Vehicle {
     this.tailSpot.intensity = (brakeSum * 210 * (s.tail.brakeLumens / 100) + tailSum * 16) * LUX;
     this.reverseSpot.intensity = revSum * 175 * (s.tail.reverseLumens / 100) * LUX;
 
+    // Ground light pools track the beam output (front) and braking (rear).
+    const nightHere = 1 - THREE.MathUtils.smoothstep(ambient, 0.06, 0.45);
+    const frontPower =
+      (L.lowLeft.output + L.lowRight.output) * 0.55 + (L.highLeft.output + L.highRight.output) * 0.72;
+    const rearPower = brakeSum * 0.85 + tailSum * 0.16;
+    for (const p of this.groundPools) {
+      const a = Math.min(0.46, (p.kind === "front" ? frontPower : rearPower) * 0.42) * (p.kind === "rear" ? Math.max(0.35, nightHere) : nightHere);
+      p.mesh.visible = a > 0.004;
+      if (p.mesh.visible) p.mat.opacity = a;
+    }
+
     // Indicators: sequential sweep for LED designs; incandescent retains real filament thermal afterglow!
     for (const seg of this.signalSegments) {
       const unit = seg.side === "left" ? L.turnLeft : L.turnRight;
@@ -1825,6 +1873,12 @@ export class Vehicle {
     }
     this.streakTex?.dispose();
     this.streakTex = null;
+    for (const p of this.groundPools) {
+      (p.mesh.geometry as THREE.BufferGeometry).dispose();
+      p.mat.map?.dispose();
+      p.mat.dispose();
+    }
+    this.groundPools = [];
     this.streakMat?.dispose();
     this.streakMat = null;
     for (const b of this.bulbRigs) b.rig.dispose();

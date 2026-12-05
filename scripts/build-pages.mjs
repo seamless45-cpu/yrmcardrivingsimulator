@@ -2,9 +2,12 @@
 //   docs/lumina-app.js  — the classic app bundle (zero fetches, runs everywhere)
 //   docs/index.html     — page shell (watchdog + <script src="./lumina-app.js">)
 //   docs/.nojekyll      — disable Jekyll processing on Pages
+// PWA files (manifest, sw.js, icon) are copied from public/ into docs/ AND
+// the repo root — the Pages root-page fallback context needs them at the
+// site root so the service worker's scope covers the whole deployment.
 // The shell is derived from the root index.html so the watchdog logic stays
 // in one place. Run automatically as part of `npm run build`.
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const write = (p, data) => writeFileSync(new URL(`../${p}`, import.meta.url), data);
@@ -41,4 +44,15 @@ if (!shell.includes('src="./lumina-app.js"') || !shell.includes('href="./lumina.
 }
 write("docs/index.html", shell);
 write("docs/.nojekyll", "");
-console.log("build-pages: docs/ deployment generated (index.html + lumina-app.js + lumina.css + .nojekyll)");
+
+// PWA artifacts: public/ is the single source of truth; publish to docs/ and
+// the repo root (for the Pages root-page context).
+mkdirSync(new URL("../docs/icons/", import.meta.url), { recursive: true });
+mkdirSync(new URL("../icons/", import.meta.url), { recursive: true });
+for (const f of ["manifest.webmanifest", "sw.js"]) {
+  copyFileSync(new URL(`../public/${f}`, import.meta.url), new URL(`../docs/${f}`, import.meta.url));
+  copyFileSync(new URL(`../public/${f}`, import.meta.url), new URL(`../${f}`, import.meta.url));
+}
+copyFileSync(new URL("../public/icons/icon-512.png", import.meta.url), new URL("../docs/icons/icon-512.png", import.meta.url));
+copyFileSync(new URL("../public/icons/icon-512.png", import.meta.url), new URL("../icons/icon-512.png", import.meta.url));
+console.log("build-pages: docs/ deployment generated (index.html + lumina-app.js + lumina.css + PWA + .nojekyll)");

@@ -1,6 +1,8 @@
 // Central simulation controller: renderer, environment cycle, input,
 // vehicle/world lifecycle, scheduling, persistence and UI store.
 import * as THREE from "three";
+import { BloomComposer } from "./Bloom";
+import { Horn } from "../audio/horn";
 import {
   generateNetwork,
   RoadIndex,
@@ -62,6 +64,10 @@ export interface Snapshot {
   version: number;
   speedKmh: number;
   gear: Gear;
+  /** Active gearbox ratio in D (1..6), 0 in N/P, -1 in R. */
+  gearIndex: number;
+  hornOn: boolean;
+  bloomOn: boolean;
   engineRunning: boolean;
   systemVolts: number;
   handbrake: boolean;
@@ -220,6 +226,10 @@ export class Simulation {
   private flashKeyHeld = false;
   private flashButtonHeld = false;
   private prevCameraBeforeLamps: CameraView = "driver";
+  private horn = new Horn();
+  private hornOn = false;
+  private bloom!: BloomComposer;
+  private bloomUserDisabled = false;
 
   private indicators = [
     { label: "PRK", on: false, color: "#4ade80" },
@@ -260,6 +270,8 @@ export class Simulation {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     container.appendChild(this.renderer.domElement);
+    this.bloom = new BloomComposer(this.renderer);
+    this.bloom.setSize(container.clientWidth, container.clientHeight);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x05070d);
@@ -355,6 +367,7 @@ export class Simulation {
     this.flashKeyHeld = false;
     this.flashButtonHeld = false;
     this.flashToPass = false;
+    this.setHorn(false);
     this.touchControls = { throttle: 0, brake: 0, steerLeft: 0, steerRight: 0 };
     this.touchInput = { throttle: 0, brake: 0, steer: 0 };
     this.input = { throttle: 0, brake: 0, steer: 0 };
@@ -369,6 +382,7 @@ export class Simulation {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.bloom?.setSize(w, h);
   };
 
   private containerRO: ResizeObserver | null = null;
@@ -398,6 +412,8 @@ export class Simulation {
       this.flashKeyHeld = false;
       this.flashToPass = this.flashButtonHeld;
       this.emit();
+    } else if (e.code === "KeyJ") {
+      this.setHorn(false);
     }
   };
 
@@ -417,6 +433,7 @@ export class Simulation {
     else if (code === "KeyK") this.setPaused(!this.paused);
     else if (code === "KeyI") this.setEngineRunning(!this.engineRunning);
     else if (code === "KeyX") this.setHandbrake(!this.handbrake);
+    else if (code === "KeyJ") this.setHorn(true);
     else if (code === "KeyT") this.toggleAimingWall();
     else if (code === "Backspace") this.respawnOnRoad();
     else if (code === "BracketLeft") this.stepTimeScale(-1);
@@ -591,7 +608,7 @@ export class Simulation {
     if (this.sun.castShadow && sunI < 0.006) this.sun.castShadow = false;
     else if (!this.sun.castShadow && sunI > 0.014) this.sun.castShadow = true;
     this.renderer.shadowMap.needsUpdate = this.sun.castShadow && this.frameCount % 2 === 0;
-    this.renderer.render(this.scene, this.camera);
+    this.bloom.render(this.scene, this.camera);
     this.governQuality(rawDt);
     if (now - this.lastEmit > 160) {
       this.lastEmit = now;
@@ -629,6 +646,12 @@ export class Simulation {
       next = Math.min(this.maxPixelRatio, this.pixelRatio * 1.08 + 0.02);
     }
     this.applyPixelRatio(next);
+    // Bloom governor: shed post-processing first on slow frames, restore it
+    // once headroom returns (never override an explicit disable).
+    if (!this.bloomUserDisabled && this.bloom) {
+      if (avg > 0.034 && this.bloom.enabled) this.bloom.enabled = false;
+      else if (avg < 0.017 && !this.bloom.enabled) this.bloom.enabled = true;
+    }
   }
 
   private applyPixelRatio(next: number): void {
@@ -999,6 +1022,22 @@ export class Simulation {
     this.handbrake = false;
     this.resetLook();
     this.notify("Respawned on nearest road.", "info");
+    this.emit();
+  }
+
+  /** Momentary horn: press sounds the dual-tone horn until release. */
+  setHorn(on: boolean): void {
+    if (on === this.hornOn) return;
+    this.hornOn = on;
+    if (on) this.horn.press();
+    else this.horn.release();
+    this.emit();
+  }
+
+  /** Toggle the bloom post-pass (the frame governor can still shed it). */
+  setBloom(on: boolean): void {
+    this.bloomUserDisabled = !on;
+    this.bloom.enabled = on;
     this.emit();
   }
 
@@ -1648,6 +1687,9 @@ export class Simulation {
       repositioning: this.movingLampId !== null,
       renderMode: this.renderMode,
       renderScale: this.pixelRatio,
+      gearIndex: v?.physics.gearIndex ?? 0,
+      hornOn: this.hornOn,
+      bloomOn: this.bloom ? this.bloom.enabled : true,
       lateralG: v?.physics.lateralG ?? 0,
       longitudinalG: v?.physics.longitudinalG ?? 0,
       slipFrontDeg: (v?.physics.slipFront ?? 0) * (180 / Math.PI),
@@ -1685,6 +1727,8 @@ export class Simulation {
       clearTimeout(this.shadowPrecompileTimer);
       this.shadowPrecompileTimer = null;
     }
+    this.horn.dispose();
+    this.bloom?.dispose();
     this.renderer.setAnimationLoop(null);
     this.containerRO?.disconnect();
     this.containerRO = null;

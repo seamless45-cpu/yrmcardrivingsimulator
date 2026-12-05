@@ -68,6 +68,8 @@ export async function runUiSmoke(): Promise<UiLog> {
   if (hide) {
     await act(async () => {
       hide.click();
+      // Exit animation: the drawer unmounts after its transform lands (~210ms).
+      await new Promise((r) => setTimeout(r, 320));
     });
     log.closedViaButton = !document.querySelector("aside");
   }
@@ -98,6 +100,7 @@ export async function runUiSmoke(): Promise<UiLog> {
   if (closeX) {
     await act(async () => {
       closeX.click();
+      await new Promise((r) => setTimeout(r, 320));
     });
     log.closedViaX = !document.querySelector("aside");
   }
@@ -122,6 +125,7 @@ export async function runMobileSmoke(): Promise<{ mounted: boolean; panelOpenIni
     if (closeX) {
       await act(async () => {
         closeX.click();
+        await new Promise((r) => setTimeout(r, 320));
       });
     }
     roundTrip = opened && !document.querySelector("aside");
