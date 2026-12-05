@@ -82,6 +82,7 @@ export interface Snapshot {
   dashDesign: string;
   matrixLed: boolean;
   matrixReliefOn: boolean;
+  wiperMode: string;
   bloomOn: boolean;
   engineRunning: boolean;
   systemVolts: number;
@@ -684,11 +685,11 @@ export class Simulation {
       this.vehicle.updateInstruments(now / 1000, { backlit: power.parking, lamps: ind });
 
       const ambientTempC = this.weather === "rain" ? 9 : this.weather === "fog" ? 7 : 15;
-      this.world.updateLamps(rawDt, this.ambient, this.timeMinutes, effectiveScale, ambientTempC);
+      this.world.updateLamps(rawDt, this.ambient, this.timeMinutes, effectiveScale, ambientTempC, true);
       this.world.updateLightPool(this.camera.position, now / 1000);
       this.world.updateEnvironmentLighting(this.nightFactor);
 
-      if (this.cameraView === "driver" && this.frameCount % 4 === 0) {
+      if (this.cameraView === "driver" && this.frameCount % 6 === 0) {
         this.vehicle.updateMirror(this.renderer, this.scene, 1 / this.exposure);
       }
       for (const f of this.vehicle.failureQueue.splice(0)) {
@@ -1156,6 +1157,13 @@ export class Simulation {
     this.emit();
   }
 
+  /** Windshield wipers: off / intermittent / slow / fast. */
+  setWiperMode(mode: string): void {
+    const m = mode === "intermittent" || mode === "slow" || mode === "fast" ? mode : "off";
+    if (this.vehicle) this.vehicle.wiperMode = m;
+    this.emit();
+  }
+
   // ---- Cabin systems ---------------------------------------------------
 
   private cabinState: { index: number; on: boolean; tech: CabinLightTech }[] = [
@@ -1263,8 +1271,9 @@ export class Simulation {
     this.lampStates.set(this.vehicleId, this.vehicle.lamps);
     const oldPos = this.vehicle.position.clone();
     const oldHeading = this.vehicle.heading;
-    const oldSpeed = this.vehicle.speed;
+    const oldSpeed = this.vehicle.physics.vx;
     const oldGear = this.vehicle.gear;
+    const oldWiper = this.vehicle.wiperMode;
     this.vehicle.dispose(this.scene);
     this.vehicleId = id;
     const spec = getVehicle(id);
@@ -1278,7 +1287,11 @@ export class Simulation {
     }
     this.vehicle.setSpawn(oldPos.x, oldPos.z, oldHeading, this.world.heightAt(oldPos.x, oldPos.z));
     this.vehicle.speed = oldSpeed;
+    // The cached `speed` field is refreshed from physics each update — the
+    // real state restore has to hit the physics integrator directly.
+    this.vehicle.physics.vx = oldSpeed;
     this.vehicle.gear = oldGear;
+    this.vehicle.wiperMode = oldWiper;
     this.vehicle.engineRunning = this.engineRunning;
     this.vehicle.handbrake = this.handbrake;
     this.vehicle.setCameraViewMode(this.cameraView);
@@ -1627,6 +1640,7 @@ export class Simulation {
       currentLamps: this.vehicle?.lamps,
       hornWear: this.hornWear,
       cabinLights: this.cabinState,
+      wiperMode: this.vehicle?.wiperMode ?? "off",
       streetlights: this.world?.exportStreetlights() ?? [],
       notifications: this.notifications.slice(0, 20),
     };
@@ -1666,6 +1680,7 @@ export class Simulation {
         notifications?: Notification[];
         hornWear?: number;
         cabinLights?: { index: number; on: boolean; tech: string }[];
+        wiperMode?: string;
       };
       this.lampStates = new Map();
       if (data.lampStates) {
@@ -1704,6 +1719,7 @@ export class Simulation {
           }
         }
       }
+      if (typeof data.wiperMode === "string") this.setWiperMode(data.wiperMode);
       this.world?.setWet(this.weather === "rain");
       if (this.vehicle) this.vehicle.wet = this.weather === "rain";
       this.notify("Session loaded: map, bulb aging, schedules and maintenance restored.", "info");
@@ -1762,6 +1778,11 @@ export class Simulation {
     this.weather = w;
     this.world?.setWet(w === "rain");
     if (this.vehicle) this.vehicle.wet = w === "rain";
+    // Rain turns the wipers on automatically (intermittent), like a real car.
+    if (w === "rain" && this.vehicle && this.vehicle.wiperMode === "off") {
+      this.vehicle.wiperMode = "intermittent";
+      this.notify("Rain detected — wipers set to intermittent.", "info");
+    }
     this.emit();
   }
 
@@ -1925,6 +1946,7 @@ export class Simulation {
       dashDesign: v?.spec.dash?.design ?? v?.spec.dashTheme ?? "ice",
       matrixLed: v ? v.spec.low.tech === "matrix-led" || v.spec.high.tech === "matrix-led" : false,
       matrixReliefOn: this.matrixReliefOn,
+      wiperMode: v?.wiperMode ?? "off",
       bloomOn: this.bloom ? this.bloom.enabled : true,
       lateralG: v?.physics.lateralG ?? 0,
       longitudinalG: v?.physics.longitudinalG ?? 0,

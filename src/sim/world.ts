@@ -1033,7 +1033,14 @@ export class World {
   }
 
   /** Advance lamp operating hours, warm-up and failure state. */
-  updateLamps(dtSeconds: number, ambient: number, minutes: number, timeScale: number, ambientTempC = 14): void {
+  updateLamps(
+    dtSeconds: number,
+    ambient: number,
+    minutes: number,
+    timeScale: number,
+    ambientTempC = 14,
+    stagger = false,
+  ): void {
     const totalDt = dtSeconds * timeScale;
     if (totalDt <= 0) return;
     // Sub-step so schedules, warm-up and switching cycles remain consistent
@@ -1042,12 +1049,30 @@ export class World {
     const sub = totalDt / steps;
     const minuteStep = sub / 60;
     const env = { ambientTempC };
-    for (const lamp of this.streetlights) {
+    const n = this.streetlights.length;
+    let start = 0;
+    let end = n;
+    if (stagger && n > 90) {
+      // Low-end CPU relief: step lamps in thirds across frames. Each lamp
+      // still receives the full dt on its turn, so aging stays exact.
+      const slice = Math.ceil(n / 3);
+      start = this.lampCursor;
+      end = Math.min(n, start + slice);
+      if (start >= n) {
+        start = 0;
+        end = Math.min(n, slice);
+      }
+      this.lampCursor = end >= n ? 0 : end;
+    }
+    const powers = this.powerCache.length >= steps ? this.powerCache : (this.powerCache = new Array<boolean>(steps));
+    for (let i = start; i < end; i++) {
+      const lamp = this.streetlights[i];
+      // Schedule power is per lamp, not per head — compute once per substep.
+      for (let s = 0; s < steps; s++) powers[s] = this.isLampPowered(lamp, ambient, minutes + s * minuteStep);
       for (let h = 0; h < lamp.heads.length; h++) {
         const unit = lamp.heads[h];
-        for (let i = 0; i < steps; i++) {
-          const power = this.isLampPowered(lamp, ambient, minutes + i * minuteStep);
-          const res = stepLamp(unit, sub, power, this.rng, env);
+        for (let s = 0; s < steps; s++) {
+          const res = stepLamp(unit, sub, powers[s], this.rng, env);
           if (res.justFailed) {
             this.failedQueue.push({ id: lamp.id, component: res.justFailed });
             break;
@@ -1057,6 +1082,9 @@ export class World {
     }
     this.updateLampVisuals(false);
   }
+
+  private lampCursor = 0;
+  private powerCache: boolean[] = [];
 
   /** Refresh lens, distant ground pool & glow colours using true spectral RGB. */
   private updateLampVisuals(force: boolean): void {

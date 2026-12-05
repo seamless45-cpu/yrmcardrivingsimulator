@@ -359,6 +359,19 @@ function DriveSub({ sim, snap }: { sim: Simulation; snap: Snapshot }) {
         </p>
       </Section>
 
+      <Section title="Windshield wipers" right={<Badge tone={snap.wiperMode === "off" ? "default" : "info"}>{snap.wiperMode}</Badge>}>
+        <div className="grid grid-cols-4 gap-1.5">
+          {(["off", "intermittent", "slow", "fast"] as const).map((m) => (
+            <Button key={m} size="sm" active={snap.wiperMode === m} onClick={() => sim.setWiperMode(m)}>
+              {m === "intermittent" ? "Interm." : m[0].toUpperCase() + m.slice(1)}
+            </Button>
+          ))}
+        </div>
+        <p className="mt-1.5 text-[10px] leading-relaxed text-slate-500">
+          Twin blades sweep the windshield. Rain switches them to intermittent automatically.
+        </p>
+      </Section>
+
       <Section title="Live chassis telemetry">
         <div className="grid grid-cols-3 gap-1.5">
           <Stat label="Lateral" value={`${snap.lateralG.toFixed(2)} g`} tone={Math.abs(snap.lateralG) > 0.65 ? "warn" : "default"} />

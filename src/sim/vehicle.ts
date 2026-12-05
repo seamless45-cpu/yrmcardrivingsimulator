@@ -109,7 +109,11 @@ function reflectorBowlGeometry(radius: number, depth: number): THREE.LatheGeomet
   return geo;
 }
 
-/** Tapered open volumetric haze cone with soft vertex-alpha axial fade (base at z=0, opens toward +z). */
+/**
+ * Tapered open volumetric haze cone. Base at z=0 opens toward +z. Axial
+ * alpha fades IN from the lamp (so the beam never clips through the car's
+ * nose) then falls off with distance.
+ */
 function beamConeGeometry(rNear: number, rFar: number, length: number): THREE.BufferGeometry {
   const geo = new THREE.CylinderGeometry(rNear, rFar, length, 16, 1, true);
   geo.rotateX(-Math.PI / 2);
@@ -118,8 +122,11 @@ function beamConeGeometry(rNear: number, rFar: number, length: number): THREE.Bu
   const colors = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
     const z = pos.getZ(i);
-    const fade = Math.max(0, 1 - z / length);
-    const w = fade * fade;
+    const t = z / length;
+    // Transparent at the aperture, bright in the near field, gone far away.
+    const rise = Math.min(1, t / 0.09);
+    const fall = Math.max(0, 1 - t);
+    const w = rise * rise * fall * fall;
     colors[i * 3] = w;
     colors[i * 3 + 1] = w;
     colors[i * 3 + 2] = w;
@@ -170,7 +177,7 @@ export class Vehicle {
   private frontEmitters: FrontEmitter[] = [];
   /** Additive ground light pools (front beam wash + rear brake wash). */
   private groundPools: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; kind: "front" | "rear" }[] = [];
-  private bulbRigs: { rig: BulbRig; primary: keyof VehicleLampState; secondary?: keyof VehicleLampState }[] = [];
+  private bulbRigs: { rig: BulbRig; primary: keyof VehicleLampState; secondary?: keyof VehicleLampState; lastQ?: number }[] = [];
   private cones: VolumetricCone[] = [];
   private glares: GlareSprite[] = [];
   private steeringWheel!: THREE.Group;
@@ -738,6 +745,36 @@ export class Vehicle {
     this.dashSecond = second;
     this.applyDashPlacement();
 
+    // ---- Windshield wipers: two arms pivoting at the cowl, sweeping the
+    // glass plane. Mode drives the sweep rate (off/intermittent/slow/fast).
+    {
+      const wiperRoot = new THREE.Group();
+      wiperRoot.position.set(0, dashY + 0.16, dashZ + 0.26);
+      wiperRoot.rotation.x = -0.72;
+      parent.add(wiperRoot);
+      const armMat = new THREE.MeshStandardMaterial({ color: 0x2a2d31, metalness: 0.7, roughness: 0.42 });
+      const bladeMat = new THREE.MeshStandardMaterial({ color: 0x101114, metalness: 0.1, roughness: 0.88 });
+      for (const side of [-1, 1] as const) {
+        const spin = new THREE.Group();
+        spin.position.x = side * 0.3;
+        const pivotCap = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 10), armMat);
+        pivotCap.rotation.x = Math.PI / 2;
+        spin.add(pivotCap);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.55, 0.028), armMat);
+        arm.position.set(0, 0.27, 0.012);
+        spin.add(arm);
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.47, 0.015), bladeMat);
+        blade.position.set(0, 0.27, -0.028);
+        spin.add(blade);
+        const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.05, 0.05), armMat);
+        hinge.position.set(0, 0.52, -0.01);
+        spin.add(hinge);
+        spin.rotation.x = -0.62;
+        wiperRoot.add(spin);
+        this.wiperSpins.push(spin);
+      }
+    }
+
     for (let i = 0; i < 2; i++) {
       const tech: CabinLightTech = s.cabinLights?.[i]?.tech ?? "incandescent";
       const lampX = i === 0 ? -0.3 : 0.3;
@@ -901,8 +938,8 @@ export class Vehicle {
     });
     const frontPool = new THREE.Mesh(poolGeo, frontPoolMat);
     frontPool.rotation.x = -Math.PI / 2;
-    frontPool.scale.set(9.5, 24, 1);
-    frontPool.position.set(0, 0.022, frontZ + 10.5);
+    frontPool.scale.set(9.5, 19, 1);
+    frontPool.position.set(0, 0.022, frontZ + 1.4 + 9.5);
     parent.add(frontPool);
     this.groundPools.push({ mesh: frontPool, mat: frontPoolMat, kind: "front" });
 
@@ -917,8 +954,8 @@ export class Vehicle {
     });
     const rearPool = new THREE.Mesh(poolGeo, rearPoolMat);
     rearPool.rotation.x = -Math.PI / 2;
-    rearPool.scale.set(7, 13, 1);
-    rearPool.position.set(0, 0.022, rearZ - 5.5);
+    rearPool.scale.set(7, 10, 1);
+    rearPool.position.set(0, 0.022, rearZ - 1.2 - 5);
     parent.add(rearPool);
     this.groundPools.push({ mesh: rearPool, mat: rearPoolMat, kind: "rear" });
 
@@ -931,7 +968,7 @@ export class Vehicle {
       const boxH = s.headlampShape === "slim" ? 0.13 : s.headlampShape === "tall" ? 0.3 : 0.18;
 
       const pod = new THREE.Group();
-      pod.position.set(x, hy, frontZ - 0.02);
+      pod.position.set(x, hy, frontZ + 0.012);
       parent.add(pod);
 
       // Dark inner headlamp bucket + chrome bezel frame
@@ -1109,8 +1146,9 @@ export class Vehicle {
           side: THREE.DoubleSide,
         });
         const fCone = new THREE.Mesh(fogConeGeo, fConeMat);
-        fCone.position.set(fx, fy, frontZ + 0.05);
+        fCone.position.set(fx, fy, frontZ + 0.3);
         fCone.rotation.x = 0.07;
+        fCone.renderOrder = 3;
         parent.add(fCone);
         this.cones.push({ mesh: fCone, mat: fConeMat, kind: "fog", side });
 
@@ -1121,12 +1159,13 @@ export class Vehicle {
           opacity: 0,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
+          depthTest: true,
           toneMapped: false,
         });
         const fSprite = new THREE.Sprite(fGlareMat);
-        fSprite.position.set(fx, fy, frontZ + 0.07);
+        fSprite.position.set(fx, fy, frontZ + 0.045);
         parent.add(fSprite);
-        this.glares.push({ sprite: fSprite, mat: fGlareMat, kind: "fog", side, baseScale: 0.72 });
+        this.glares.push({ sprite: fSprite, mat: fGlareMat, kind: "fog", side, baseScale: 0.3 });
       }
 
       // Subtle weather-reactive atmospheric beam cones (invisible in clear daylight!)
@@ -1141,8 +1180,9 @@ export class Vehicle {
         side: THREE.DoubleSide,
       });
       const lCone = new THREE.Mesh(lowConeGeo, lConeMat);
-      lCone.position.set(x + lowX, hy + lowY, frontZ + 0.05);
+      lCone.position.set(x + lowX, hy + lowY, frontZ + 0.42);
       lCone.rotation.x = 0.06 + s.factoryAimDownPercent * 0.01;
+      lCone.renderOrder = 3;
       parent.add(lCone);
       this.cones.push({ mesh: lCone, mat: lConeMat, kind: "low", side });
 
@@ -1157,11 +1197,13 @@ export class Vehicle {
         side: THREE.DoubleSide,
       });
       const hCone = new THREE.Mesh(highConeGeo, hConeMat);
-      hCone.position.set(x, hy + 0.01, frontZ + 0.05);
+      hCone.position.set(x, hy + 0.01, frontZ + 0.42);
+      hCone.renderOrder = 3;
       parent.add(hCone);
       this.cones.push({ mesh: hCone, mat: hConeMat, kind: "high", side });
 
-      // Realistic aperture diffraction glare sprites (visible when facing headlamps externally)
+      // Compact aperture flares sitting on the lens face — sized to the
+      // lamp so the glow never washes over the surrounding bodywork.
       for (const kind of ["low", "high"] as const) {
         const gMat = new THREE.SpriteMaterial({
           map: getGlareTex(),
@@ -1170,12 +1212,13 @@ export class Vehicle {
           opacity: 0,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
+          depthTest: true,
           toneMapped: false,
         });
         const sp = new THREE.Sprite(gMat);
-        sp.position.set(x + (kind === "low" ? lowX : -sideNum * 0.06), hy, frontZ + 0.08);
+        sp.position.set(x + (kind === "low" ? lowX : -sideNum * 0.06), hy, frontZ + 0.05);
         parent.add(sp);
-        this.glares.push({ sprite: sp, mat: gMat, kind, side, baseScale: kind === "high" ? 1.55 : 1.05 });
+        this.glares.push({ sprite: sp, mat: gMat, kind, side, baseScale: kind === "high" ? 0.46 : 0.36 });
       }
 
       // --- Detailed Factory Taillight Housings (8 distinct architectures!) ---
@@ -1561,12 +1604,14 @@ export class Vehicle {
     // Keep indicator blink cadence tied to real-ish time (clamped so accelerated lifespan tests stay smooth)
     const blinkDt = Math.min(0.12, dt);
     this.signalPhase = (this.signalPhase + blinkDt * 1.45) % 1;
+    this.updateWipers(blinkDt);
 
     // Matrix LED glare relief: dim beam segments facing lit streetlights so
     // their fixtures (and the "oncoming" direction) keep full road light
     // while the rest of the high beam stays bright.
     if (reliefTargets && reliefTargets.length && (highOn || lowOn)) {
-      const mask = new Array<number>(24).fill(1);
+      const mask = this.reliefMask;
+      mask.fill(1);
       const rotY = this.group.rotation.y;
       const px = this.group.position.x;
       const pz = this.group.position.z;
@@ -1664,12 +1709,19 @@ export class Vehicle {
 
     const inv = this.invExposure;
 
-    // Live 3D light bulbs mounted inside each headlamp housing!
+    // Live 3D light bulbs mounted inside each headlamp housing! Skip the
+    // material writes when the quantized glow state is unchanged (big win
+    // on low-end GPUs where every emissive write dirties uniforms).
     const lampRec = L as unknown as Record<string, LampUnit | null>;
+    const qInv = Math.round(inv * 24);
     for (const entry of this.bulbRigs) {
       const p = lampRec[entry.primary];
       const sec = entry.secondary ? lampRec[entry.secondary] ?? undefined : undefined;
-      if (p) entry.rig.update(p, inv, sec);
+      if (!p) continue;
+      const q = Math.round(p.output * 14) + (sec ? Math.round(sec.output * 14) * 32 : 0) + qInv * 2048;
+      if (entry.lastQ === q) continue;
+      entry.lastQ = q;
+      entry.rig.update(p, inv, sec);
     }
 
     // Front optical chamber emissive bounce, DRLs, parking, roof markers & fog lenses
@@ -1819,8 +1871,8 @@ export class Vehicle {
       if (g.sprite.visible && u) {
         if (g.kind === "fog" && s.fogColor === "yellow") g.mat.color.setRGB(1, 0.76, 0.12);
         else g.mat.color.setRGB(u.rgbR, u.rgbG, u.rgbB);
-        g.mat.opacity = Math.min(0.75, op);
-        const sc = g.baseScale * (0.45 + Math.min(1.2, o) * 0.75);
+        g.mat.opacity = Math.min(0.55, op);
+        const sc = g.baseScale * (0.8 + Math.min(1.2, o) * 0.2);
         g.sprite.scale.set(sc, sc, 1);
       }
     }
@@ -1947,6 +1999,16 @@ export class Vehicle {
   updateInstruments(time: number, state: Omit<InstrumentState, "speedKmh" | "rpm" | "gear" | "volts" | "engineRunning">): void {
     if (time - this.lastInstrument < 0.09) return;
     this.lastInstrument = time;
+    // Skip the 512×256 canvas redraw + texture upload when nothing visible
+    // changed — a major bandwidth hog on low-end Android GPUs.
+    const speedQ = Math.round(this.speedKmh);
+    const rpmQ = Math.round(this.physics.rpm / 25) * 25;
+    const voltsQ = Math.round(this.currentVolts * 5) / 5;
+    let lampsSig = "";
+    for (const l of state.lamps) lampsSig += l.on ? "1" : "0";
+    const sig = `${speedQ}|${rpmQ}|${this.gear}|${voltsQ}|${this.engineRunning ? 1 : 0}|${state.backlit ? 1 : 0}|${lampsSig}`;
+    if (sig === this.lastInstrumentSig) return;
+    this.lastInstrumentSig = sig;
     this.instrument.draw({
       speedKmh: this.speedKmh,
       rpm: this.physics.rpm,
@@ -1957,6 +2019,8 @@ export class Vehicle {
       lamps: state.lamps,
     });
   }
+
+  private lastInstrumentSig = "";
 
   dispose(scene: THREE.Scene): void {
     scene.remove(this.group);
@@ -1992,6 +2056,12 @@ export class Vehicle {
 
   // ---- Reworked dashboard + cabin systems ------------------------------
 
+  private reliefMask = new Array<number>(24).fill(1);
+  /** Windshield wiper mode: off / intermittent / slow / fast. */
+  wiperMode: "off" | "intermittent" | "slow" | "fast" = "off";
+  private wiperSpins: THREE.Group[] = [];
+  private wiperPhase = 0;
+  private wiperCycle = 0;
   private dashRefs: {
     cluster: THREE.Mesh;
     hood: THREE.Mesh;
@@ -2093,6 +2163,39 @@ export class Vehicle {
       hood.position.set(driverX * 0.8, dashY + 0.34, dashZ - 0.35);
       hood.scale.setScalar(0.82);
     }
+  }
+
+  /**
+   * Windshield wiper sweep: smooth back-and-forth across the glass with a
+   * rest pause for intermittent mode. Blades park at the cowl when off.
+   */
+  updateWipers(dt: number): void {
+    if (!this.wiperSpins.length) return;
+    const mode = this.wiperMode;
+    if (mode === "off") {
+      // Ease the blades home.
+      for (const spin of this.wiperSpins) {
+        spin.rotation.x += (-0.62 - spin.rotation.x) * Math.min(1, dt * 5);
+      }
+      return;
+    }
+    const rate = mode === "fast" ? 0.82 : mode === "slow" ? 0.46 : 0.36;
+    if (mode === "intermittent") {
+      // One sweep burst, then a pause — the classic intermittent relay.
+      this.wiperCycle += dt;
+      if (this.wiperCycle > 1.25 / rate) this.wiperCycle = 0;
+      if (this.wiperCycle > 1.05) {
+        for (const spin of this.wiperSpins) {
+          spin.rotation.x += (-0.62 - spin.rotation.x) * Math.min(1, dt * 5);
+        }
+        return;
+      }
+    }
+    this.wiperPhase += dt * rate;
+    const t = (Math.sin(this.wiperPhase * Math.PI * 2 - Math.PI / 2) + 1) / 2;
+    const eased = t * t * (3 - 2 * t);
+    const angle = -0.62 + eased * 1.28;
+    for (const spin of this.wiperSpins) spin.rotation.x = angle;
   }
 
   /**

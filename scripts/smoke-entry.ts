@@ -320,6 +320,39 @@ export async function runSmoke(): Promise<boolean> {
     if (sim.cabinMediaState().playing) throw new Error("media stop failed");
   });
 
+  step("windshield wipers: modes, sweep + rain auto", () => {
+    sim.setWiperMode("fast");
+    if (sim.getSnapshot().wiperMode !== "fast") throw new Error("wiper mode set failed");
+    for (let i = 0; i < 30; i++) {
+      t += 16;
+      frame(t);
+    }
+    sim.setWiperMode("intermittent");
+    sim.setWiperMode("slow");
+    for (let i = 0; i < 12; i++) {
+      t += 16;
+      frame(t);
+    }
+    sim.setWiperMode("off");
+    // Rain turns the wipers on automatically.
+    sim.setWeather("rain");
+    if (sim.getSnapshot().wiperMode !== "intermittent") throw new Error("rain auto-wiper failed");
+    sim.setWeather("clear");
+    sim.setWiperMode("off");
+  });
+
+  step("vehicle swap keeps rolling speed", () => {
+    const v = sim.vehicle;
+    if (!v) throw new Error("no vehicle");
+    v.physics.vx = 9;
+    sim.setVehicle("laser-gt-2022");
+    const w = sim.vehicle;
+    if (!w) throw new Error("vehicle missing after swap");
+    if (Math.abs(w.physics.vx - 9) > 0.01) throw new Error(`speed lost on swap (vx=${w.physics.vx.toFixed(2)})`);
+    w.physics.vx = 0;
+    sim.setVehicle("ev-2020");
+  });
+
   step("settings: traffic side, density, render mode", () => {
     sim.setTrafficSide("left");
     sim.setEnvironmentDensity(0.5);
