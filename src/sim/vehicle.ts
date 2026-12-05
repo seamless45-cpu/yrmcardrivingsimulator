@@ -7,7 +7,10 @@ import { ConvexGeometry } from "three/addons/geometries/ConvexGeometry.js";
 import {
   beamCandela,
   getVehicle,
+  type CabinLightTech,
   type CameraView,
+  type DashDesign,
+  type DashPlacement,
   type HeadlightMode,
   type VehicleLampState,
   type VehicleSpec,
@@ -23,6 +26,12 @@ import { createBulbModel, type BulbRig } from "./bulbModels";
 import type { Rng } from "./rng";
 import { LUX } from "./photometry";
 import { CarPhysics, GRASS_SURFACE, ROAD_SURFACE, WET_ROAD_SURFACE, type Gear } from "./carPhysics";
+
+function normalizeAngle(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
 
 export interface DriveInput {
   throttle: number;
@@ -715,6 +724,59 @@ export class Vehicle {
     const hood = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.19, 0.14, 3, 0.035), dashMat);
     hood.position.set(driverX, dashY + 0.19, dashZ - 0.06);
     parent.add(hood);
+
+    // Reworked dashboard placements + cabin systems (lights, speakers).
+    this.dashRefs = { cluster, hood, driverX, dashY, dashZ, baseRotX: cluster.rotation.x };
+    const second = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.24, 0.12),
+      new THREE.MeshBasicMaterial({ map: this.instrument.texture, toneMapped: false }),
+    );
+    second.position.set(-driverX * 0.9 + driverX * 0.2, dashY + 0.17, dashZ - 0.14);
+    second.rotation.set(0.24, Math.PI, 0);
+    second.visible = false;
+    parent.add(second);
+    this.dashSecond = second;
+    this.applyDashPlacement();
+
+    for (let i = 0; i < 2; i++) {
+      const tech: CabinLightTech = s.cabinLights?.[i]?.tech ?? "incandescent";
+      const lampX = i === 0 ? -0.3 : 0.3;
+      const fixture = new THREE.Mesh(
+        new RoundedBoxGeometry(0.13, 0.028, 0.085, 2, 0.01),
+        new THREE.MeshStandardMaterial({ color: 0x24262b, roughness: 0.55, metalness: 0.2 }),
+      );
+      fixture.position.set(lampX, s.height - 0.105, dashZ - 0.52);
+      parent.add(fixture);
+      const lensMat = new THREE.MeshBasicMaterial({
+        color: 0x2e2c28,
+        transparent: true,
+        opacity: 0.92,
+        toneMapped: false,
+      });
+      const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.105, 0.058), lensMat);
+      lens.position.set(lampX, s.height - 0.121, dashZ - 0.52);
+      lens.rotation.x = Math.PI / 2;
+      parent.add(lens);
+      this.cabinLens.push(lensMat);
+      this.cabinTech.push({ tech });
+    }
+
+    const speakerSpots: [number, number, number][] = [
+      [-0.6, 0.66, dashZ - 0.3],
+      [0.6, 0.66, dashZ - 0.3],
+      [0, 0.78, dashZ - 1.05],
+      [-0.48, s.height - 0.3, dashZ - 0.2],
+    ];
+    for (const [sx, sy, sz] of speakerSpots) {
+      const cone = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.072, 0.05, 0.028, 14),
+        new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.5, metalness: 0.35 }),
+      );
+      cone.rotation.x = Math.PI / 2;
+      cone.position.set(sx, sy, sz);
+      parent.add(cone);
+      this.speakerCones.push(cone);
+    }
 
     // Compact live interior rear-view mirror positioned cleanly near upper windshield header
     const mirrorY = s.height - 0.17;
@@ -1481,6 +1543,7 @@ export class Vehicle {
     ambient: number,
     weather: string,
     cameraPos?: THREE.Vector3,
+    reliefTargets?: readonly { x: number; z: number }[],
   ): void {
     const s = this.spec;
     const L = this.lamps;
@@ -1498,6 +1561,37 @@ export class Vehicle {
     // Keep indicator blink cadence tied to real-ish time (clamped so accelerated lifespan tests stay smooth)
     const blinkDt = Math.min(0.12, dt);
     this.signalPhase = (this.signalPhase + blinkDt * 1.45) % 1;
+
+    // Matrix LED glare relief: dim beam segments facing lit streetlights so
+    // their fixtures (and the "oncoming" direction) keep full road light
+    // while the rest of the high beam stays bright.
+    if (reliefTargets && reliefTargets.length && (highOn || lowOn)) {
+      const mask = new Array<number>(24).fill(1);
+      const rotY = this.group.rotation.y;
+      const px = this.group.position.x;
+      const pz = this.group.position.z;
+      for (const t of reliefTargets) {
+        const dx = t.x - px;
+        const dz = t.z - pz;
+        if (dx * dx + dz * dz > 180 * 180) continue;
+        const rel = normalizeAngle(Math.atan2(dx, dz) - rotY);
+        for (let col = 0; col < 8; col++) {
+          const a = (col - 3.5) * 0.095;
+          const d = Math.abs(rel - a);
+          if (d < 0.16) {
+            const carve = 1 - d / 0.16;
+            for (let row = 0; row < 3; row++) {
+              const idx = row * 8 + col;
+              mask[idx] = Math.min(mask[idx], 1 - 0.88 * carve);
+            }
+          }
+        }
+      }
+      for (const entry of this.bulbRigs) {
+        const tech = entry.rig.tech;
+        if (tech === "matrix-led") entry.rig.group.userData.matrixRelief = mask;
+      }
+    }
 
     const env = {
       volts: this.currentVolts,
@@ -1894,6 +1988,133 @@ export class Vehicle {
       else if (mat) mat.dispose();
     });
     this.mirrorTarget.dispose();
+  }
+
+  // ---- Reworked dashboard + cabin systems ------------------------------
+
+  private dashRefs: {
+    cluster: THREE.Mesh;
+    hood: THREE.Mesh;
+    driverX: number;
+    dashY: number;
+    dashZ: number;
+    baseRotX: number;
+  } | null = null;
+  private dashSecond: THREE.Mesh | null = null;
+  private cabinLens: THREE.MeshBasicMaterial[] = [];
+  private cabinOn = [false, false];
+  private cabinTech: { tech: CabinLightTech }[] = [];
+  private speakerCones: THREE.Mesh[] = [];
+
+  /** Independent switch per cabin light (max 2). */
+  setCabinLight(index: number, on: boolean): void {
+    const i = index === 1 ? 1 : 0;
+    this.cabinOn[i] = on;
+    const mat = this.cabinLens[i];
+    if (!mat) return;
+    const tech = this.cabinTech[i]?.tech ?? "incandescent";
+    const glow =
+      tech === "led"
+        ? [0.82, 0.89, 1.0]
+        : tech === "halogen"
+          ? [1.0, 0.78, 0.5]
+          : [1.0, 0.68, 0.36];
+    mat.color.setRGB(
+      on ? glow[0] : 0.18,
+      on ? glow[1] : 0.17,
+      on ? glow[2] : 0.15,
+    );
+    mat.opacity = on ? 0.98 : 0.92;
+  }
+
+  /** Swap a cabin light's bulb technology (incandescent/halogen/LED). */
+  setCabinLightTech(index: number, tech: CabinLightTech): void {
+    const i = index === 1 ? 1 : 0;
+    this.cabinTech[i] = { tech };
+    if (this.cabinOn[i]) this.setCabinLight(i, true);
+  }
+
+  cabinLightState(): { on: boolean; tech: CabinLightTech }[] {
+    return [0, 1].map((i) => ({
+      on: this.cabinOn[i],
+      tech: this.cabinTech[i]?.tech ?? "incandescent",
+    }));
+  }
+
+  /** Runtime dashboard placement change (factory-instrument re-layout). */
+  setDashPlacement(placement: DashPlacement): void {
+    this.spec.dash = { placement, design: this.spec.dash?.design ?? this.spec.dashTheme };
+    this.applyDashPlacement();
+  }
+
+  /** Runtime dashboard design change (new instrument cluster texture). */
+  setDashDesign(design: DashDesign): void {
+    this.spec.dash = { placement: this.spec.dash?.placement ?? "cluster", design };
+    this.spec.dashTheme = design;
+    this.instrument.texture.dispose();
+    this.instrument = createInstrumentTexture(design);
+    const clusterMat = this.dashRefs?.cluster.material as THREE.MeshBasicMaterial | undefined;
+    if (clusterMat) clusterMat.map = this.instrument.texture;
+    const secondMat = this.dashSecond?.material as THREE.MeshBasicMaterial | undefined;
+    if (secondMat) secondMat.map = this.instrument.texture;
+  }
+
+  /** Move the instrument cluster to its factory placement. */
+  private applyDashPlacement(): void {
+    const refs = this.dashRefs;
+    if (!refs) return;
+    const placement = this.spec.dash?.placement ?? "cluster";
+    const { cluster, hood, driverX, dashY, dashZ, baseRotX } = refs;
+    cluster.position.set(driverX, dashY + 0.19, dashZ - 0.14);
+    cluster.rotation.set(baseRotX, Math.PI, 0);
+    cluster.scale.setScalar(1);
+    hood.position.set(driverX, dashY + 0.19, dashZ - 0.06);
+    hood.scale.setScalar(1);
+    if (this.dashSecond) this.dashSecond.visible = false;
+    if (placement === "center-stack") {
+      cluster.position.set(driverX * 0.25, dashY + 0.16, dashZ - 0.02);
+      cluster.rotation.set(baseRotX - 0.06, Math.PI, 0);
+      cluster.scale.setScalar(1.12);
+      hood.position.set(driverX * 0.25, dashY + 0.16, dashZ + 0.06);
+      hood.scale.setScalar(1.1);
+    } else if (placement === "dual-pods") {
+      cluster.position.set(driverX - 0.12, dashY + 0.18, dashZ - 0.14);
+      cluster.scale.setScalar(0.78);
+      hood.scale.setScalar(0.8);
+      if (this.dashSecond) {
+        this.dashSecond.visible = true;
+        this.dashSecond.position.set(-driverX * 0.4 + 0.12, dashY + 0.17, dashZ - 0.14);
+        this.dashSecond.rotation.set(baseRotX, Math.PI, 0);
+      }
+    } else if (placement === "pillar") {
+      cluster.position.set(driverX * 0.8, dashY + 0.34, dashZ - 0.42);
+      cluster.rotation.set(baseRotX - 0.1, Math.PI, 0);
+      cluster.scale.setScalar(0.8);
+      hood.position.set(driverX * 0.8, dashY + 0.34, dashZ - 0.35);
+      hood.scale.setScalar(0.82);
+    }
+  }
+
+  /**
+   * Sound-wave physics: media playback visibly flexes cabin surfaces —
+   * woofers push with the bass band, tweeters shimmer, the dash pad breathes.
+   */
+  applySoundExcursion(bass: number, mid: number, treble: number): void {
+    const b = Math.min(1.4, Math.max(0, bass));
+    const m = Math.min(1.4, Math.max(0, mid));
+    const t = Math.min(1.4, Math.max(0, treble));
+    for (let i = 0; i < this.speakerCones.length; i++) {
+      const cone = this.speakerCones[i];
+      const isTweeter = i === 3;
+      const drive = isTweeter ? t : i === 2 ? b * 1.15 : (b + m) * 0.55;
+      cone.scale.setScalar(1 + drive * 0.16);
+      cone.scale.z = 1 + drive * 0.9;
+    }
+    if (this.dashRefs) {
+      this.dashRefs.hood.rotation.x = b * 0.028;
+      this.dashRefs.hood.rotation.z = m * 0.012;
+    }
+    this.steeringWheel.rotation.z = m * 0.01;
   }
 }
 

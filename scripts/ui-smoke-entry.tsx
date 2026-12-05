@@ -82,7 +82,7 @@ export async function runUiSmoke(): Promise<UiLog> {
   }
 
   // Visit every workspace tab
-  for (const label of ["Vehicle", "Lighting", "World", "Bulbs", "Service"]) {
+  for (const label of ["Vehicle", "Lighting", "Cabin", "World", "Bulbs", "Service"]) {
     const btn = buttonByText(label);
     if (!btn) continue;
     await act(async () => {

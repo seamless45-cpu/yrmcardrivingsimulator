@@ -185,6 +185,43 @@ export function Swatch({ color, glow }: { color: string; glow?: boolean }) {
   );
 }
 
+export function Slider({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  suffix = "",
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  suffix?: string;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <label className="flex items-center gap-2 text-[11px] text-zinc-300">
+      <span className="w-24 shrink-0 text-zinc-400">{label}</span>
+      <input
+        type="range"
+        className="h-1.5 flex-1 accent-amber-400"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+      <span className="w-12 text-right font-mono text-amber-300">
+        {value}
+        {suffix}
+      </span>
+    </label>
+  );
+}
+
 export function ProgressBar({ value, color = "#fbbf24" }: { value: number; color?: string }) {
   const pct = Math.max(0, Math.min(100, value * 100));
   return (

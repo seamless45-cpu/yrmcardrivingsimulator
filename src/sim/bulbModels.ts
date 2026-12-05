@@ -70,7 +70,7 @@ export function createBulbModel(
   tech: LampTech,
   options: { domain?: "vehicle" | "street"; detail?: "high" | "compact" } = {},
 ): BulbRig {
-  const domain = options.domain ?? (tech === "halogen" || tech === "xenon" || tech === "laser" ? "vehicle" : "street");
+  const domain = options.domain ?? (tech === "halogen" || tech === "xenon" || tech === "laser" || tech === "matrix-led" ? "vehicle" : "street");
   const compact = options.detail === "compact";
   const group = new THREE.Group();
   const glassMats: { mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial; baseOpacity: number; baseColor: THREE.Color }[] = [];
@@ -317,14 +317,16 @@ export function createBulbModel(
       chamberMat.emissive.setRGB(unit.rgbR, unit.rgbG, unit.rgbB);
       chamberMat.emissiveIntensity = o * 0.8 * inv;
     };
-  } else if (tech === "led") {
+  } else if (tech === "led" || tech === "matrix-led") {
     // --- Multi-Chip SMD LED Module (6-die auto vs 12-die roadway array) ---
+    const isMatrix = tech === "matrix-led";
     const isStreet = domain === "street";
     const alu = new THREE.MeshStandardMaterial({ color: 0x626b74, metalness: 0.84, roughness: 0.32 });
     const darkAlu = new THREE.MeshStandardMaterial({ color: 0x252b33, metalness: 0.78, roughness: 0.42 });
     const copper = new THREE.MeshStandardMaterial({ color: 0xc27042, metalness: 0.88, roughness: 0.28 });
     const pcb = new THREE.MeshStandardMaterial({ color: 0x0f3b2e, roughness: 0.55 });
     const dieMats: THREE.MeshStandardMaterial[] = [];
+    const pixelMats: { mat: THREE.MeshStandardMaterial; index: number }[] = [];
 
     if (isStreet) {
       // Roadway flat 12-die aluminum tray module (4 x 3 SMD 5050 array)
@@ -389,6 +391,25 @@ export function createBulbModel(
           dieMats.push(mat);
         }
       }
+      // Matrix variant: an addressable pixel grid over the emitter face.
+      // Per-pixel dimming (via group.userData.matrixRelief) carves glare
+      // relief holes out of the beam.
+      if (isMatrix) {
+        for (let row = 0; row < 3; row++) {
+          for (let col = 0; col < 8; col++) {
+            const mat = new THREE.MeshStandardMaterial({
+              color: 0xd8e6ff,
+              emissive: 0xeaf2ff,
+              emissiveIntensity: 0,
+              roughness: 0.2,
+            });
+            const pixel = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.052, 0.052), mat);
+            pixel.position.set(0.088, 0.1 + row * 0.16, -0.2 + col * 0.058);
+            group.add(pixel);
+            pixelMats.push({ mat, index: row * 8 + col });
+          }
+        }
+      }
     }
 
     updateFn = (unit, inv) => {
@@ -406,6 +427,15 @@ export function createBulbModel(
           // Scale up brightness when alive so remaining dies stay realistic luminance
           const dieBoost = unit.totalEmitters / Math.max(1, unit.activeEmitters);
           m.emissiveIntensity = o * dieBoost * 6.0 * inv;
+        }
+      }
+      // Matrix pixels follow the glare-relief mask when present.
+      if (pixelMats.length) {
+        const mask = (group.userData.matrixRelief as number[] | undefined) ?? [];
+        const dieBoost2 = unit.totalEmitters / Math.max(1, unit.activeEmitters);
+        for (const p of pixelMats) {
+          const relief = mask[p.index] ?? 1;
+          p.mat.emissiveIntensity = o * dieBoost2 * 5.2 * inv * relief;
         }
       }
     };

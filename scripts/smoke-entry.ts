@@ -1,6 +1,6 @@
 // Exercises the Simulation controller end-to-end with headless renderer stubs.
 import { Simulation } from "../src/sim/Simulation";
-import { VEHICLES } from "../src/sim/vehicles";
+import { VEHICLES, getVehicle } from "../src/sim/vehicles";
 import { STREET_LAMP_SPECS } from "../src/sim/lamps";
 import type { Weather } from "../src/sim/Simulation";
 
@@ -220,6 +220,104 @@ export async function runSmoke(): Promise<boolean> {
     if (!sim.getSnapshot().hornOn) throw new Error("horn did not engage");
     sim.setHorn(false);
     if (sim.getSnapshot().hornOn) throw new Error("horn did not release");
+  });
+
+  step("horn wear accumulates + service restores", () => {
+    sim.setHorn(true);
+    for (let i = 0; i < 40; i++) {
+      t += 16;
+      frame(t);
+    }
+    const worn = sim.getSnapshot().hornWear;
+    if (!(worn > 0)) throw new Error("horn wear did not accumulate");
+    sim.setHorn(false);
+    sim.serviceHorn();
+    if (sim.getSnapshot().hornWear !== 0) throw new Error("serviceHorn did not restore");
+  });
+
+  step("fleet: 28 factory models, unique horn sets", () => {
+    if (VEHICLES.length !== 28) throw new Error(`expected 28 vehicles, got ${VEHICLES.length}`);
+    const ids = new Set(VEHICLES.map((v) => v.id));
+    if (ids.size !== 28) throw new Error("duplicate vehicle ids");
+    const labels = new Set(
+      VEHICLES.map((v) => {
+        const units = getVehicle(v.id).horn?.units ?? [];
+        return units.map((u) => `${u.kind}${Math.round(u.toneHz)}`).join("+");
+      }),
+    );
+    if (labels.size < 24) throw new Error(`horn sets not distinctive (${labels.size} unique)`);
+  });
+
+  step("collision detection: pole impact resolves", () => {
+    const lights = sim.world?.streetlights ?? [];
+    if (!lights.length) throw new Error("no streetlights");
+    const pole = lights[0];
+    const v = sim.vehicle;
+    if (!v) throw new Error("no vehicle");
+    v.setSpawn(pole.x, pole.z - 8, 0, sim.world!.heightAt(pole.x, pole.z - 8));
+    sim.trySetGear("D");
+    sim.setTouchControl("throttle", 1);
+    let hit = false;
+    for (let i = 0; i < 240 && !hit; i++) {
+      t += 16;
+      frame(t);
+      hit = sim.getSnapshot().impactG > 0.02;
+    }
+    sim.setTouchControl("throttle", 0);
+    if (!hit) throw new Error(`no impact detected driving into pole (vx=${v.physics.vx.toFixed(1)})`);
+    const dist = Math.hypot(v.position.x - pole.x, v.position.z - pole.z);
+    if (!Number.isFinite(dist) || dist < 0.2) throw new Error(`push-out failed (dist=${dist.toFixed(2)})`);
+    sim.trySetGear("P");
+    sim.setVehicle("ev-2020");
+  });
+
+  step("cabin lights: 2 switches + tech swap", () => {
+    sim.setCabinLight(0, true);
+    sim.setCabinLightTech(1, "led");
+    sim.setCabinLight(1, true);
+    const s = sim.getSnapshot();
+    if (!s.cabinLights[0].on) throw new Error("cabin light 1 switch failed");
+    if (s.cabinLights[1].tech !== "led" || !s.cabinLights[1].on) throw new Error("cabin light 2 tech/switch failed");
+    sim.setCabinLight(0, false);
+    if (sim.getSnapshot().cabinLights[0].on) throw new Error("cabin light 1 off failed");
+  });
+
+  step("dashboard: placement + design swap", () => {
+    sim.setDashPlacement("center-stack");
+    sim.setDashDesign("sport");
+    const s = sim.getSnapshot();
+    if (s.dashPlacement !== "center-stack" || s.dashDesign !== "sport") throw new Error("dash state wrong");
+    sim.setDashPlacement("dual-pods");
+    sim.setDashDesign("retro");
+    sim.setDashPlacement("cluster");
+    sim.setDashDesign("ice");
+  });
+
+  step("matrix LED: relief controller toggle", () => {
+    const hasMatrix = VEHICLES.some((v) => v.low.tech === "matrix-led" || v.high.tech === "matrix-led");
+    if (!hasMatrix) throw new Error("no matrix-led vehicle in fleet");
+    sim.setVehicle("hyper-2023");
+    for (let i = 0; i < 8; i++) {
+      t += 16;
+      frame(t);
+    }
+    if (!sim.getSnapshot().matrixLed) throw new Error("matrixLed not flagged");
+    sim.setMatrixRelief(false);
+    if (sim.getSnapshot().matrixReliefOn) throw new Error("relief toggle failed");
+    sim.setMatrixRelief(true);
+    sim.setVehicle("ev-2020");
+  });
+
+  step("cabin media: load + EQ routing", () => {
+    sim.loadCabinMedia({ name: "test-track.mp3" } as unknown as File);
+    const media = sim.cabinMediaState();
+    if (!media.loaded || media.track !== "test-track.mp3") throw new Error("media load failed");
+    sim.setCabinBassBoost(9);
+    sim.setCabinBandGain("sub", 4);
+    sim.setCabinBandGain("tweeter", -2);
+    sim.setCabinCrossover(120, 3200);
+    sim.setCabinMediaPlaying(false);
+    if (sim.cabinMediaState().playing) throw new Error("media stop failed");
   });
 
   step("settings: traffic side, density, render mode", () => {

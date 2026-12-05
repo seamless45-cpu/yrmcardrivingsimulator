@@ -22,13 +22,17 @@ import {
   Navigation,
   Sparkles,
   RefreshCw,
+  Volume2,
 } from "lucide-react";
 import type { Simulation, Snapshot, MaintenanceRow, Weather, RenderMode } from "../sim/Simulation";
 import {
   VEHICLES,
   VEHICLE_LAMP_LABELS,
   getVehicle,
+  type CabinLightTech,
   type CameraView,
+  type DashDesign,
+  type DashPlacement,
   type HeadlightMode,
   type VehicleLampState,
 } from "../sim/vehicles";
@@ -64,12 +68,13 @@ import {
   Stat,
   Swatch,
   TextInput,
+  Slider,
   formatHours,
   lampTone,
   phaseTone,
 } from "./kit";
 
-export type TabId = "vehicle" | "lights" | "world" | "bulbs" | "service";
+export type TabId = "vehicle" | "lights" | "cabin" | "world" | "bulbs" | "service";
 
 export interface BulbInspectTarget {
   source: "vehicle" | "street" | "bench";
@@ -82,6 +87,7 @@ export interface BulbInspectTarget {
 export const TABS: { id: TabId; label: string; Icon: typeof Car }[] = [
   { id: "vehicle", label: "Vehicle", Icon: Car },
   { id: "lights", label: "Lighting", Icon: Sun },
+  { id: "cabin", label: "Cabin", Icon: Volume2 },
   { id: "world", label: "World", Icon: Globe },
   { id: "bulbs", label: "Bulbs", Icon: Lightbulb },
   { id: "service", label: "Service", Icon: Wrench },
@@ -104,6 +110,7 @@ export function Panels({
     <div className="flex min-h-0 flex-1 flex-col">
       {tab === "vehicle" && <VehicleWorkspace sim={sim} snap={snap} onInspectBulb={onInspectBulb} />}
       {tab === "lights" && <LightsWorkspace sim={sim} snap={snap} onInspectBulb={onInspectBulb} />}
+      {tab === "cabin" && <CabinWorkspace sim={sim} snap={snap} onInspectBulb={onInspectBulb} />}
       {tab === "world" && <WorldWorkspace sim={sim} snap={snap} onInspectBulb={onInspectBulb} />}
       {tab === "bulbs" && <BulbsWorkspace sim={sim} snap={snap} target={inspectTarget} onChangeTarget={onInspectBulb} />}
       {tab === "service" && <ServiceWorkspace sim={sim} snap={snap} onInspectBulb={onInspectBulb} />}
@@ -141,13 +148,13 @@ function VehicleWorkspace({ sim, snap, onInspectBulb }: WorkspaceProps) {
 }
 
 function GarageSub({ sim, snap, onInspectBulb }: WorkspaceProps) {
-  const [techFilter, setTechFilter] = useState<"all" | "halogen" | "xenon" | "led" | "laser">("all");
+  const [techFilter, setTechFilter] = useState<"all" | "halogen" | "xenon" | "led" | "laser" | "matrix-led">("all");
   const selected = getVehicle(snap.vehicleId);
   const list = VEHICLES.filter((v) => techFilter === "all" || v.low.tech === techFilter || v.high.tech === techFilter);
 
   const techBadgeTone = (t: string): "default" | "warn" | "info" | "good" => {
     if (t === "laser") return "info";
-    if (t === "led") return "good";
+    if (t === "led" || t === "matrix-led") return "good";
     if (t === "xenon") return "info";
     return "warn";
   };
@@ -159,10 +166,10 @@ function GarageSub({ sim, snap, onInspectBulb }: WorkspaceProps) {
         compact
         right={<span className="text-[10px] text-slate-500">{list.length} shown</span>}
       >
-        <div className="grid grid-cols-5 gap-1">
-          {(["all", "halogen", "xenon", "led", "laser"] as const).map((f) => (
+        <div className="grid grid-cols-6 gap-1">
+          {(["all", "halogen", "xenon", "led", "laser", "matrix-led"] as const).map((f) => (
             <Button key={f} size="sm" active={techFilter === f} onClick={() => setTechFilter(f)}>
-              {f === "all" ? "All" : f === "xenon" ? "HID" : f === "halogen" ? "Hal" : f.toUpperCase()}
+              {f === "all" ? "All" : f === "xenon" ? "HID" : f === "halogen" ? "Hal" : f === "matrix-led" ? "Matrix" : f.toUpperCase()}
             </Button>
           ))}
         </div>
@@ -418,6 +425,28 @@ function LightsWorkspace({ sim, snap, onInspectBulb }: WorkspaceProps) {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <Section
+        title="Matrix LED · Glare relief"
+        right={
+          <Badge tone={snap.matrixReliefOn ? "good" : "warn"}>
+            {snap.matrixReliefOn ? "Auto relief ON" : "Relief OFF"}
+          </Badge>
+        }
+      >
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button size="sm" active={snap.matrixReliefOn} onClick={() => sim.setMatrixRelief(true)}>
+            <Power className="h-3 w-3" /> Auto Relief
+          </Button>
+          <Button size="sm" active={!snap.matrixReliefOn} onClick={() => sim.setMatrixRelief(false)}>
+            Full Beam
+          </Button>
+        </div>
+        <div className="mt-1.5 text-[10px] text-zinc-400">
+          {snap.matrixLed
+            ? "84-pixel matrix: segments facing lit streetlight fixtures dim within 5 ms while the rest of the high beam stays at full output."
+            : "Fitted to matrix-LED models (e.g. Veloce SF-23). Select one in the garage to see the segment controller live."}
+        </div>
+      </Section>
       <Section
         title="Master rotary switch"
         right={
@@ -1421,6 +1450,23 @@ function ServiceWorkspace({ sim, snap, onInspectBulb }: WorkspaceProps) {
         </div>
       </Section>
 
+      <Section
+        title="Horn service"
+        right={<Badge tone={snap.hornWear > 0.5 ? "bad" : snap.hornWear > 0.2 ? "warn" : "good"}>{snap.hornLabel}</Badge>}
+      >
+        <div className="flex items-center gap-2">
+          <div className="flex-1">
+            <ProgressBar value={snap.hornWear} color={snap.hornWear > 0.5 ? "#f87171" : "#fbbf24"} />
+            <div className="mt-1 text-[10px] text-zinc-400">
+              Wear {(snap.hornWear * 100).toFixed(0)}% — honk time ages the reed (detune, buzz, output loss).
+            </div>
+          </div>
+          <Button size="sm" variant="primary" onClick={() => sim.serviceHorn()}>
+            <Wrench className="h-3 w-3" /> Service Horn
+          </Button>
+        </div>
+      </Section>
+
       <Section title="Discrete lifespan fast-forward" compact>
         <div className="grid grid-cols-7 gap-1">
           {jumps.map((j) => (
@@ -1523,5 +1569,204 @@ function MaintenanceRowView({
         </Button>
       </div>
     </div>
+  );
+}
+
+function CabinWorkspace({ sim, snap }: WorkspaceProps) {
+  const [sub, setSub] = useState<"lights" | "dash" | "audio">("lights");
+  return (
+    <>
+      <SegmentedTabs
+        value={sub}
+        onChange={setSub}
+        items={[
+          { id: "lights", label: "Cabin Lights" },
+          { id: "dash", label: "Dashboard" },
+          { id: "audio", label: "Speakers" },
+        ]}
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {sub === "lights" ? <CabinLightsSub sim={sim} snap={snap} /> : sub === "dash" ? <CabinDashSub sim={sim} snap={snap} /> : <CabinAudioSub sim={sim} snap={snap} />}
+      </div>
+    </>
+  );
+}
+
+const CABIN_TECHS: { id: CabinLightTech; label: string; note: string }[] = [
+  { id: "incandescent", label: "Incand.", note: "2700 K tungsten filament — warm amber glow, slow fade" },
+  { id: "halogen", label: "Halogen", note: "3000 K halogen capsule — brighter warm white" },
+  { id: "led", label: "LED", note: "4600 K LED module — crisp cool light, instant" },
+];
+
+function CabinLightsSub({ sim, snap }: { sim: Simulation; snap: Snapshot }) {
+  return (
+    <>
+      {[0, 1].map((i) => {
+        const light = snap.cabinLights[i] ?? { on: false, tech: "incandescent" };
+        return (
+          <Section
+            key={i}
+            title={i === 0 ? "Dome light · switch 1" : "Map light · switch 2"}
+            right={<Badge tone={light.on ? "good" : "default"}>{light.on ? "ON" : "OFF"}</Badge>}
+          >
+            <div className="grid grid-cols-2 gap-1.5">
+              <Button size="sm" active={light.on} onClick={() => sim.setCabinLight(i, true)}>
+                <Power className="h-3 w-3" /> On
+              </Button>
+              <Button size="sm" active={!light.on} onClick={() => sim.setCabinLight(i, false)}>
+                Off
+              </Button>
+            </div>
+            <div className="mt-2 text-[10px] text-zinc-400">Bulb technology</div>
+            <div className="mt-1 grid grid-cols-3 gap-1">
+              {CABIN_TECHS.map((t) => (
+                <Button key={t.id} size="sm" active={light.tech === t.id} onClick={() => sim.setCabinLightTech(i, t.id)}>
+                  {t.label}
+                </Button>
+              ))}
+            </div>
+            <div className="mt-1.5 text-[10px] text-zinc-500">
+              {(CABIN_TECHS.find((t) => t.id === light.tech) ?? CABIN_TECHS[0]).note}
+            </div>
+          </Section>
+        );
+      })}
+      <Section title="How it works" compact>
+        <div className="text-[10px] text-zinc-400">
+          Each lamp is on its own switch — the classic two-circuit dome/map arrangement. Swap bulbs per lamp: tungsten
+          incandescent (slow warm-up, amber), halogen (brighter warm), or LED (instant cool white).
+        </div>
+      </Section>
+    </>
+  );
+}
+
+const DASH_PLACEMENTS: { id: DashPlacement; label: string; note: string }[] = [
+  { id: "cluster", label: "Cluster", note: "Classic binnacle behind the wheel" },
+  { id: "center-stack", label: "Center Stack", note: "Infotainment-style center placement" },
+  { id: "dual-pods", label: "Dual Pods", note: "Twin gauge pods, sport layout" },
+  { id: "pillar", label: "Pillar", note: "A-pillar mounted gauge cluster" },
+];
+
+const DASH_DESIGNS: { id: DashDesign; label: string }[] = [
+  { id: "amber", label: "Amber" },
+  { id: "green", label: "Green" },
+  { id: "ice", label: "Ice" },
+  { id: "oled", label: "OLED" },
+  { id: "retro", label: "Retro" },
+  { id: "sport", label: "Sport" },
+];
+
+function CabinDashSub({ sim, snap }: { sim: Simulation; snap: Snapshot }) {
+  return (
+    <>
+      <Section title="Instrument placement" right={<Badge tone="info">{snap.dashPlacement}</Badge>}>
+        <div className="grid grid-cols-2 gap-1">
+          {DASH_PLACEMENTS.map((p) => (
+            <Button key={p.id} size="sm" active={snap.dashPlacement === p.id} onClick={() => sim.setDashPlacement(p.id)}>
+              {p.label}
+            </Button>
+          ))}
+        </div>
+        <div className="mt-1.5 text-[10px] text-zinc-500">
+          {(DASH_PLACEMENTS.find((p) => p.id === snap.dashPlacement) ?? DASH_PLACEMENTS[0]).note}
+        </div>
+      </Section>
+      <Section title="Cluster design" right={<Badge tone="info">{snap.dashDesign}</Badge>}>
+        <div className="grid grid-cols-3 gap-1">
+          {DASH_DESIGNS.map((d) => (
+            <Button key={d.id} size="sm" active={snap.dashDesign === d.id} onClick={() => sim.setDashDesign(d.id)}>
+              {d.label}
+            </Button>
+          ))}
+        </div>
+        <div className="mt-1.5 text-[10px] text-zinc-500">
+          Retro = warm cream-on-charcoal analog look, Sport = red/white performance theme, plus the four digital eras.
+        </div>
+      </Section>
+    </>
+  );
+}
+
+function CabinAudioSub({ sim, snap }: { sim: Simulation; snap: Snapshot }) {
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const media = sim.cabinMediaState();
+  const [volume, setVolume] = useState(70);
+  const [bass, setBass] = useState(Math.round(media.bassBoostDb));
+  const [subGain, setSubGain] = useState(0);
+  const [wooferGain, setWooferGain] = useState(0);
+  const [tweeterGain, setTweeterGain] = useState(0);
+  const [xoverLo, setXoverLo] = useState(90);
+  const [xoverHi, setXoverHi] = useState(2600);
+  const levels = snap.audioLevels;
+  return (
+    <>
+      <Section
+        title="Cabin media"
+        right={<Badge tone={media.playing ? "good" : "default"}>{media.playing ? "Playing" : "Stopped"}</Badge>}
+      >
+        <input
+          ref={fileRef}
+          type="file"
+          accept="audio/*"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) sim.loadCabinMedia(f);
+          }}
+        />
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button size="sm" variant="primary" onClick={() => fileRef.current?.click()}>
+            <Upload className="h-3 w-3" /> Upload Media
+          </Button>
+          <Button size="sm" active={media.playing} onClick={() => sim.setCabinMediaPlaying(!media.playing)}>
+            {media.playing ? "Pause" : "Play"}
+          </Button>
+        </div>
+        <div className="mt-1.5 truncate text-[10px] text-zinc-400">
+          {media.track ? `Track: ${media.track}` : "Upload a music file — playback routes through the 3-way cabin speakers."}
+        </div>
+      </Section>
+      <Section title="Crossover & EQ">
+        <div className="space-y-2">
+          <Slider label="Volume" value={volume} min={0} max={100} suffix="%" onChange={(v) => { setVolume(v); sim.setCabinMediaVolume(v / 100); }} />
+          <Slider label="Bass boost" value={bass} min={0} max={18} suffix=" dB" onChange={(v) => { setBass(v); sim.setCabinBassBoost(v); }} />
+          <Slider label="Sub gain" value={subGain} min={-12} max={12} suffix=" dB" onChange={(v) => { setSubGain(v); sim.setCabinBandGain("sub", v); }} />
+          <Slider label="Woofer gain" value={wooferGain} min={-12} max={12} suffix=" dB" onChange={(v) => { setWooferGain(v); sim.setCabinBandGain("woofer", v); }} />
+          <Slider label="Tweeter gain" value={tweeterGain} min={-12} max={12} suffix=" dB" onChange={(v) => { setTweeterGain(v); sim.setCabinBandGain("tweeter", v); }} />
+          <Slider label="Xover low" value={xoverLo} min={40} max={400} step={5} suffix=" Hz" onChange={(v) => { setXoverLo(v); sim.setCabinCrossover(v, xoverHi); }} />
+          <Slider label="Xover high" value={xoverHi} min={800} max={12000} step={100} suffix=" Hz" onChange={(v) => { setXoverHi(v); sim.setCabinCrossover(xoverLo, v); }} />
+        </div>
+      </Section>
+      <Section title="Cone excursion (sound physics)" compact>
+        <div className="space-y-1.5">
+          <div>
+            <div className="flex justify-between text-[10px] text-zinc-400">
+              <span>Subwoofer</span>
+              <span className="font-mono">{levels.sub.toFixed(2)}</span>
+            </div>
+            <ProgressBar value={levels.sub} color="#a78bfa" />
+          </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-zinc-400">
+              <span>Woofer</span>
+              <span className="font-mono">{levels.woofer.toFixed(2)}</span>
+            </div>
+            <ProgressBar value={levels.woofer} color="#35d0ba" />
+          </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-zinc-400">
+              <span>Tweeter</span>
+              <span className="font-mono">{levels.tweeter.toFixed(2)}</span>
+            </div>
+            <ProgressBar value={levels.tweeter} color="#ffd166" />
+          </div>
+        </div>
+        <div className="mt-1.5 text-[10px] text-zinc-500">
+          Bass visibly flexes the dash pad and pushes the woofer cones; highs shimmer on the tweeters — the same bands
+          drive the 3-way crossover (LP sub · BP woofer · HP tweeter).
+        </div>
+      </Section>
+    </>
   );
 }

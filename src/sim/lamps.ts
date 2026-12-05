@@ -3,7 +3,7 @@
 // statistical Weibull failure physics.
 import { rngFrom, weibull, type Rng } from "./rng";
 
-export type VehicleLampTech = "halogen" | "xenon" | "led" | "laser";
+export type VehicleLampTech = "halogen" | "xenon" | "led" | "laser" | "matrix-led";
 export type StreetLampTech =
   | "led"
   | "hps"
@@ -169,6 +169,37 @@ export const VEHICLE_LAMP_SPECS: Record<VehicleLampTech, LampSpec> = {
       "6 independent InGaN blue dies w/ Ce:YAG yellow phosphor",
       "Silicone primary optical micro-domes & gold bond wires",
       "Integrated NTC junction thermistor & weather-pack plug",
+    ],
+  },
+  "matrix-led": {
+    tech: "matrix-led",
+    label: "Matrix LED (Pixel-Selectable Array)",
+    shortLabel: "Matrix LED",
+    designation: "84-Pixel Digital Matrix",
+    baseType: "Sealed LED array cartridge",
+    cct: 5500,
+    cri: 75,
+    lumens: 5400,
+    watts: 42,
+    nominalVolts: 13.2,
+    ratedLifeHours: 30000,
+    weibullShape: 2.1,
+    depreciationPerKHours: 0.006,
+    warmupSeconds: 0,
+    afterglowSeconds: 0.02,
+    restrikeSeconds: 0,
+    regulated: true,
+    emitterCount: 84,
+    efficacy: 128,
+    controlGear: "Pixel matrix ECU + CAN glare-relief controller",
+    description:
+      "Individually addressable LED pixel array with a camera-driven glare-relief controller. Segments switch within 5 ms to carve oncoming traffic out of the high beam while keeping full illumination everywhere else; PWM-dimmable per pixel with near-zero warm-up.",
+    anatomy: [
+      "84 individually addressable LED dies on a ceramic substrate",
+      "Free-form reflector + per-pixel micro-lens optic stack",
+      "Matrix ECU with CAN bus camera input & segment driver ICs",
+      "Copper-core PCB heat spreader with active thermal sensing",
+      "Sealed vented housing with hydrophobic front lens coating",
     ],
   },
   laser: {

@@ -353,13 +353,16 @@ export class CarPhysics {
       fxF += fDrive * driveF;
       fxR += fDrive * driveR;
     }
-    // Service brakes: 64/36 front/rear split.
+    // Service brakes: 64/36 front/rear split with electronic brakeforce
+    // distribution — under hard deceleration the bias shifts further forward
+    // so the rear axle keeps its lateral grip and the car stays planted.
     const brake = Math.max(0, Math.min(1, input.brake));
     if (brake > 0 && vAbs > 0.02) {
       const fBrake = brake * this.maxBrake;
       const s = Math.sign(this.vx);
-      fxF -= s * fBrake * 0.64;
-      fxR -= s * fBrake * 0.36;
+      const decelShift = 0.1 * Math.max(0, Math.min(1, Math.abs(this.ax) / 8));
+      fxF -= s * fBrake * (0.64 + decelShift);
+      fxR -= s * fBrake * (0.36 - decelShift);
     }
     // Handbrake: locks the rear axle (overspeeds rear slip for rotation).
     const hb = Boolean(input.handbrake);
@@ -382,11 +385,13 @@ export class CarPhysics {
     fxR = clamp(fxR, -capR, capR * driveCapScale);
     let fyF = this.pacejka(this.alphaF, capF, this.bfB);
     let fyR = this.pacejka(this.alphaR, capR, this.crB);
-    // Combined slip: longitudinal demand eats into lateral capacity.
+    // Combined slip: longitudinal demand eats into lateral capacity. The
+    // rear floor is higher so braking in a corner loads the front axle's
+    // slip budget first instead of snapping the tail out.
     const usedF = Math.abs(fxF) / (capF + 1e-3);
     const usedR = Math.abs(fxR) / (capR + 1e-3);
-    fyF *= Math.sqrt(Math.max(0.14, 1 - usedF * usedF));
-    fyR *= Math.sqrt(Math.max(0.1, 1 - usedR * usedR));
+    fyF *= Math.sqrt(Math.max(0.12, 1 - usedF * usedF));
+    fyR *= Math.sqrt(Math.max(0.26, 1 - usedR * usedR));
     // High-speed stabilising margin.
     const latLoss = 1 - 0.16 * Math.min(1.25, Math.abs(this.vx * this.yawRate) / G);
     fyF *= latLoss;
@@ -408,6 +413,19 @@ export class CarPhysics {
     const axN = fxTotal / m + this.vy * this.yawRate;
     const dvy = fyTotal / m - this.vx * this.yawRate;
     if (blend < 1) this.yawRate += ((this.a * fyF * cosD - this.b * fyR) / this.iz) * dt;
+
+    // Stability assist: damp yaw toward the steering-requested rate so
+    // braking mid-corner cannot break the tail loose. Passive when the
+    // handbrake is held — deliberate drifts stay available.
+    if (!hb && blend < 1 && vAbs > 4) {
+      const yawTarget = (this.vx / L) * Math.tan(this.steer);
+      const err = this.yawRate - yawTarget;
+      if (Math.abs(err) > 0.09) {
+        this.yawRate -= clamp(err * 2.6 * dt, -0.16, 0.16);
+        this.vy *= 1 - Math.min(0.3, dt * 1.4);
+      }
+    }
+
     this.vx += axN * dt;
     this.vy += dvy * dt;
 
