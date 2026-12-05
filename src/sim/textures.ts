@@ -494,7 +494,11 @@ export function createInstrumentTexture(theme: VehicleSpec["dashTheme"] = "ice")
         ? { fg: "#72f59a", sub: "#3c8a56", border: "#1d422a", barA: "#4ade80", barB: "#facc15", bg: "#040805" }
         : theme === "oled"
           ? { fg: "#e2f1ff", sub: "#6f8fa8", border: "#243547", barA: "#38bdf8", barB: "#a78bfa", bg: "#04060b" }
-          : { fg: "#9fe8ff", sub: "#66859e", border: "#22303d", barA: "#35d0ba", barB: "#ffd166", bg: "#05070a" };
+          : theme === "retro"
+            ? { fg: "#ffd88a", sub: "#8a6a33", border: "#4a3a1c", barA: "#ffcf7a", barB: "#e0873a", bg: "#0a0703" }
+            : theme === "sport"
+              ? { fg: "#ff5252", sub: "#8a3232", border: "#4a1414", barA: "#ff4d4d", barB: "#ffb03a", bg: "#0a0303" }
+              : { fg: "#9fe8ff", sub: "#66859e", border: "#22303d", barA: "#35d0ba", barB: "#ffd166", bg: "#05070a" };
 
   const draw = (st: InstrumentState) => {
     ctx.fillStyle = palette.bg;

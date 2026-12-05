@@ -106,7 +106,7 @@ ok("lab drawer open on desktop", log.panelOpenInitially);
 ok("hide lab button closes drawer", log.closedViaButton);
 ok("open lab button reopens drawer", log.reopenedViaButton);
 ok("in-drawer close button closes drawer", log.closedViaX);
-ok("all 5 tabs render without crash", log.tabsClicked === 5);
+ok("all 6 tabs render without crash", log.tabsClicked === 6);
 ok("bulbs workspace renders 3D viewer stub", log.bulbsRendered);
 ok("panel style uses measured header var", log.panelTopVar !== false);
 

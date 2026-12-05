@@ -3,6 +3,8 @@
 import * as THREE from "three";
 import { BloomComposer } from "./Bloom";
 import { Horn } from "../audio/horn";
+import { CabinAudio, type BandLevels } from "../audio/media";
+import { collideCarOBB, type CollisionTarget } from "./collision";
 import {
   generateNetwork,
   RoadIndex,
@@ -18,6 +20,7 @@ import {
   getVehicle,
   normalizeVehicleLampState,
   VEHICLE_LAMP_LABELS,
+  type CabinLightTech,
   type CameraView,
   type HeadlightMode,
   type VehicleLampState,
@@ -67,6 +70,18 @@ export interface Snapshot {
   /** Active gearbox ratio in D (1..6), 0 in N/P, -1 in R. */
   gearIndex: number;
   hornOn: boolean;
+  /** Horn wear 0..1 — detune, damping, crackle and output loss. */
+  hornWear: number;
+  hornLabel: string;
+  /** Last collision severity in g (decays). */
+  impactG: number;
+  cabinLights: { on: boolean; tech: string }[];
+  /** Live per-band speaker excursion 0..1 (media playback). */
+  audioLevels: { sub: number; woofer: number; tweeter: number };
+  dashPlacement: string;
+  dashDesign: string;
+  matrixLed: boolean;
+  matrixReliefOn: boolean;
   bloomOn: boolean;
   engineRunning: boolean;
   systemVolts: number;
@@ -228,6 +243,12 @@ export class Simulation {
   private prevCameraBeforeLamps: CameraView = "driver";
   private horn = new Horn();
   private hornOn = false;
+  private hornWear = 0;
+  private reliefTargets: { x: number; z: number }[] = [];
+  private reliefTimer = 0;
+  private matrixReliefOn = true;
+  private impactG = 0;
+  private cabinAudio: CabinAudio | null = null;
   private bloom!: BloomComposer;
   private bloomUserDisabled = false;
 
@@ -569,8 +590,86 @@ export class Simulation {
         (x, z) => this.world!.isOnApron(x, z),
       );
       const power = this.resolveLightPower();
+      // Horn wear accumulates with honk time (disc units age faster).
+      if (this.hornOn) {
+        const units = this.vehicle.spec.horn?.units ?? [];
+        const rate = units.length === 0 ? 0.002 : units.some((u) => u.kind === "disc") ? 0.0028 : 0.0015;
+        this.hornWear = Math.min(1, this.hornWear + simDt * rate);
+        this.horn.setWear(this.hornWear);
+      }
+      // Matrix glare-relief targets: lit streetlight fixtures near the car.
+      this.reliefTimer -= simDt;
+      if (this.reliefTimer <= 0 && this.matrixReliefOn) {
+        this.reliefTimer = 0.25;
+        const cx0 = this.vehicle.position.x;
+        const cz0 = this.vehicle.position.z;
+        const t: { x: number; z: number }[] = [];
+        for (const l of this.world?.streetlights ?? []) {
+          const dx = l.x - cx0;
+          const dz = l.z - cz0;
+          if (dx * dx + dz * dz < 180 * 180 && l.heads.some((h) => h.output > 0.15)) {
+            t.push({ x: l.x, z: l.z });
+          }
+        }
+        this.reliefTargets = t;
+      }
+      // Collision detection vs world obstacles (lamp poles).
+      {
+        const v = this.vehicle;
+        const ph = v.physics;
+        const yaw = v.heading;
+        const cos = Math.cos(yaw);
+        const sin = Math.sin(yaw);
+        const hx = v.position.x;
+        const hz = v.position.z;
+        // Body velocities → world (forward = (sin, cos), right = (cos, −sin)).
+        const wvx = ph.vx * sin + ph.vy * cos;
+        const wvz = ph.vx * cos - ph.vy * sin;
+        const targets: CollisionTarget[] = [];
+        for (const l of this.world?.streetlights ?? []) {
+          const dx = l.x - hx;
+          const dz = l.z - hz;
+          if (dx * dx + dz * dz < 64) targets.push({ x: l.x, z: l.z, radius: 0.36, id: l.id });
+        }
+        const contact = collideCarOBB(
+          hx,
+          hz,
+          yaw,
+          v.spec.length / 2,
+          v.spec.width / 2,
+          targets,
+          wvx,
+          wvz,
+        );
+        if (contact) {
+          // Push the car out of the obstacle.
+          v.position.x += contact.nx * contact.penetration;
+          v.position.z += contact.nz * contact.penetration;
+          const vn = wvx * contact.nx + wvz * contact.nz;
+          if (vn > 0) {
+            const restitution = 0.22;
+            const nwvx = wvx - contact.nx * vn * (1 + restitution);
+            const nwvz = wvz - contact.nz * vn * (1 + restitution);
+            // World impulse → body frame.
+            ph.vx = nwvx * sin + nwvz * cos;
+            ph.vy = nwvx * cos - nwvz * sin;
+            ph.yawRate *= 0.35;
+            this.impactG = Math.min(14, Math.abs(vn) / 9.81);
+            if (this.impactG > 0.4 && !this.paused) {
+              this.notify(`Impact ${this.impactG.toFixed(1)} g — ${contact.targetId ?? "obstacle"}`, "warning");
+            }
+          }
+        } else {
+          this.impactG = Math.max(0, this.impactG - simDt * 2);
+        }
+      }
+      // Media playback: sound waves visibly flex cabin surfaces.
+      if (this.cabinAudio?.playing) {
+        const lv: BandLevels = this.cabinAudio.levels();
+        this.vehicle.applySoundExcursion(lv.sub, lv.woofer, lv.tweeter);
+      }
       // When simulation runs fast, keep lamp stepping in simDt so hours are consistent.
-      this.vehicle.stepLamps(simDt, power, this.lampRng, this.ambient, this.weather, this.camera.position);
+      this.vehicle.stepLamps(simDt, power, this.lampRng, this.ambient, this.weather, this.camera.position, this.reliefTargets);
       this.vehicle.updateCamera(this.camera, this.lookYaw, this.lookPitch, rawDt);
 
       const ind = this.indicators;
@@ -1034,6 +1133,106 @@ export class Simulation {
     this.emit();
   }
 
+  /** Rebuild the horn from a factory unit set (keeps accumulated wear). */
+  private rebuildHorn(spec: { horn?: { units: import("../audio/horn").HornUnitSpec[] } }): void {
+    this.horn.dispose();
+    this.horn = new Horn(spec.horn?.units ?? []);
+    this.horn.setWear(this.hornWear);
+    this.hornOn = false;
+  }
+
+  /** Garage service: restores the horn to factory-fresh acoustics. */
+  serviceHorn(): void {
+    this.hornWear = 0;
+    this.horn.setWear(0);
+    this.notify("Horn serviced — reed and diaphragm replaced, factory tone restored.", "info");
+    this.emit();
+  }
+
+  /** Matrix LED glare-relief controller (camera-style segment dimming). */
+  setMatrixRelief(on: boolean): void {
+    this.matrixReliefOn = on;
+    if (!on) this.reliefTargets = [];
+    this.emit();
+  }
+
+  // ---- Cabin systems ---------------------------------------------------
+
+  private cabinState: { index: number; on: boolean; tech: CabinLightTech }[] = [
+    { index: 0, on: false, tech: "incandescent" },
+    { index: 1, on: false, tech: "incandescent" },
+  ];
+
+  /** Independent switch per cabin light (max 2). */
+  setCabinLight(index: number, on: boolean): void {
+    const i = index === 1 ? 1 : 0;
+    this.cabinState[i].on = on;
+    this.vehicle?.setCabinLight(i, on);
+    this.emit();
+  }
+
+  /** Bulb technology per cabin light: incandescent / halogen / LED. */
+  setCabinLightTech(index: number, tech: CabinLightTech): void {
+    const i = index === 1 ? 1 : 0;
+    this.cabinState[i].tech = tech;
+    this.vehicle?.setCabinLightTech(i, tech);
+    this.emit();
+  }
+
+  /** Load a user media file into the cabin speaker system. */
+  loadCabinMedia(file: File): void {
+    if (!this.cabinAudio) this.cabinAudio = new CabinAudio();
+    this.cabinAudio.loadFile(file);
+    this.cabinAudio.setPlaying(true);
+    this.notify(`Cabin media loaded — "${file.name}" playing through 3-way speakers.`, "info");
+    this.emit();
+  }
+
+  setCabinMediaPlaying(on: boolean): void {
+    this.cabinAudio?.setPlaying(on);
+    if (!on) this.vehicle?.applySoundExcursion(0, 0, 0);
+    this.emit();
+  }
+
+  setCabinMediaVolume(v: number): void {
+    this.cabinAudio?.setVolume(v);
+  }
+
+  setCabinBassBoost(db: number): void {
+    this.cabinAudio?.setBassBoost(db);
+    this.emit();
+  }
+
+  setCabinBandGain(band: "sub" | "woofer" | "tweeter", db: number): void {
+    this.cabinAudio?.setBandGain(band, db);
+    this.emit();
+  }
+
+  setCabinCrossover(loHz: number, hiHz: number): void {
+    this.cabinAudio?.setCrossover(loHz, hiHz);
+    this.emit();
+  }
+
+  /** Reworked dashboard: placement + design at runtime. */
+  setDashPlacement(placement: string): void {
+    this.vehicle?.setDashPlacement(placement as Parameters<NonNullable<Simulation["vehicle"]>["setDashPlacement"]>[0]);
+    this.emit();
+  }
+
+  setDashDesign(design: string): void {
+    this.vehicle?.setDashDesign(design as Parameters<NonNullable<Simulation["vehicle"]>["setDashDesign"]>[0]);
+    this.emit();
+  }
+
+  cabinMediaState(): { loaded: boolean; playing: boolean; track: string; bassBoostDb: number } {
+    return {
+      loaded: !!this.cabinAudio,
+      playing: this.cabinAudio?.playing ?? false,
+      track: this.cabinAudio?.trackName ?? "",
+      bassBoostDb: this.cabinAudio?.bassBoostDb ?? 6,
+    };
+  }
+
   /** Toggle the bloom post-pass (the frame governor can still shed it). */
   setBloom(on: boolean): void {
     this.bloomUserDisabled = !on;
@@ -1072,6 +1271,11 @@ export class Simulation {
     const lamps = this.lampStates.get(id) ?? createVehicleLampState(spec, hash(id + this.seed));
     this.lampStates.set(id, lamps);
     this.vehicle = new Vehicle(this.scene, spec, lamps);
+    this.rebuildHorn(spec);
+    for (const c of this.cabinState) {
+      this.vehicle.setCabinLightTech(c.index, c.tech);
+      this.vehicle.setCabinLight(c.index, c.on);
+    }
     this.vehicle.setSpawn(oldPos.x, oldPos.z, oldHeading, this.world.heightAt(oldPos.x, oldPos.z));
     this.vehicle.speed = oldSpeed;
     this.vehicle.gear = oldGear;
@@ -1115,6 +1319,11 @@ export class Simulation {
     const lamps = this.lampStates.get(this.vehicleId) ?? createVehicleLampState(spec, hash(this.vehicleId + this.seed));
     this.lampStates.set(this.vehicleId, lamps);
     this.vehicle = new Vehicle(this.scene, spec, lamps);
+    this.rebuildHorn(spec);
+    for (const c of this.cabinState) {
+      this.vehicle.setCabinLightTech(c.index, c.tech);
+      this.vehicle.setCabinLight(c.index, c.on);
+    }
     this.vehicle.setSpawn(
       this.network.spawn.x,
       this.network.spawn.z,
@@ -1416,6 +1625,8 @@ export class Simulation {
       autoReverse: this.autoReverse,
       lampStates: Array.from(this.lampStates.entries()),
       currentLamps: this.vehicle?.lamps,
+      hornWear: this.hornWear,
+      cabinLights: this.cabinState,
       streetlights: this.world?.exportStreetlights() ?? [],
       notifications: this.notifications.slice(0, 20),
     };
@@ -1453,6 +1664,8 @@ export class Simulation {
         currentLamps?: Record<string, Partial<LampUnit> | null>;
         streetlights?: SerializedStreetlight[];
         notifications?: Notification[];
+        hornWear?: number;
+        cabinLights?: { index: number; on: boolean; tech: string }[];
       };
       this.lampStates = new Map();
       if (data.lampStates) {
@@ -1479,6 +1692,18 @@ export class Simulation {
         this.lampStates.set(this.vehicleId, migrated);
       }
       if (data.streetlights?.length) this.world?.importStreetlights(data.streetlights);
+      if (typeof data.hornWear === "number") {
+        this.hornWear = Math.min(1, Math.max(0, data.hornWear));
+        this.horn.setWear(this.hornWear);
+      }
+      if (Array.isArray(data.cabinLights)) {
+        for (const c of data.cabinLights) {
+          if (c && typeof c.index === "number") {
+            this.setCabinLightTech(c.index, (c.tech as CabinLightTech) ?? "incandescent");
+            this.setCabinLight(c.index, Boolean(c.on));
+          }
+        }
+      }
       this.world?.setWet(this.weather === "rain");
       if (this.vehicle) this.vehicle.wet = this.weather === "rain";
       this.notify("Session loaded: map, bulb aging, schedules and maintenance restored.", "info");
@@ -1689,6 +1914,17 @@ export class Simulation {
       renderScale: this.pixelRatio,
       gearIndex: v?.physics.gearIndex ?? 0,
       hornOn: this.hornOn,
+      hornWear: this.hornWear,
+      hornLabel: hornUnitLabel(this.vehicle?.spec.horn?.units ?? []),
+      impactG: this.impactG,
+      cabinLights: (this.vehicle?.cabinLightState() ?? []).map((c) => ({ on: c.on, tech: c.tech })),
+      audioLevels: this.cabinAudio?.playing
+        ? this.cabinAudio.levels()
+        : { sub: 0, woofer: 0, tweeter: 0 },
+      dashPlacement: v?.spec.dash?.placement ?? "cluster",
+      dashDesign: v?.spec.dash?.design ?? v?.spec.dashTheme ?? "ice",
+      matrixLed: v ? v.spec.low.tech === "matrix-led" || v.spec.high.tech === "matrix-led" : false,
+      matrixReliefOn: this.matrixReliefOn,
       bloomOn: this.bloom ? this.bloom.enabled : true,
       lateralG: v?.physics.lateralG ?? 0,
       longitudinalG: v?.physics.longitudinalG ?? 0,
@@ -1728,6 +1964,8 @@ export class Simulation {
       this.shadowPrecompileTimer = null;
     }
     this.horn.dispose();
+    this.cabinAudio?.dispose();
+    this.cabinAudio = null;
     this.bloom?.dispose();
     this.renderer.setAnimationLoop(null);
     this.containerRO?.disconnect();
@@ -1760,6 +1998,15 @@ const ENV_FOG_NIGHT = new THREE.Color();
 const ENV_HEMI_NIGHT = new THREE.Color();
 const ENV_SUN_DIR = new THREE.Vector3();
 const ENV_ORIGIN = new THREE.Vector3();
+
+/** Human label for a horn unit set, e.g. "Dual disc". */
+function hornUnitLabel(units: readonly { kind: string }[]): string {
+  if (!units.length) return "Disc";
+  const kinds = new Set(units.map((u) => u.kind));
+  const count = units.length > 1 ? "Dual " : "";
+  const name = kinds.size > 1 ? "disc + spiral" : kinds.has("spiral") ? "spiral" : "disc";
+  return `${count}${name}`;
+}
 
 function hash(s: string): number {
   let h = 2166136261;

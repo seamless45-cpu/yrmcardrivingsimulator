@@ -390,7 +390,7 @@ function SimulatorUI({ sim }: { sim: Simulation }) {
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <nav className="grid grid-cols-5 border-b border-white/10 bg-black/40 p-1">
+          <nav className="grid grid-cols-6 border-b border-white/10 bg-black/40 p-1">
             {TABS.map(({ id, label, Icon }) => {
               const active = tab === id;
               const showBadge = id === "service" && totalFailed > 0;
