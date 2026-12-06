@@ -83,6 +83,11 @@ export interface Snapshot {
   matrixLed: boolean;
   matrixReliefOn: boolean;
   wiperMode: string;
+  /** Anti-lock braking currently modulating. */
+  absActive: boolean;
+  /** Suspension attitude in degrees (+ = nose up / right side up). */
+  suspPitchDeg: number;
+  suspRollDeg: number;
   bloomOn: boolean;
   engineRunning: boolean;
   systemVolts: number;
@@ -245,6 +250,8 @@ export class Simulation {
   private horn = new Horn();
   private hornOn = false;
   private hornWear = 0;
+  private weatherSmooth = 1;
+  private fogSmooth = 0.0012;
   private reliefTargets: { x: number; z: number }[] = [];
   private reliefTimer = 0;
   private matrixReliefOn = true;
@@ -262,6 +269,7 @@ export class Simulation {
     { label: "▶", on: false, color: "#4ade80" },
     { label: "HB", on: false, color: "#f87171" },
     { label: "BULB", on: false, color: "#fb923c" },
+    { label: "ABS", on: false, color: "#fbbf24" },
   ];
 
   private powerState: LightPower = {
@@ -289,7 +297,7 @@ export class Simulation {
     this.renderer.toneMappingExposure = 0.85;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     container.appendChild(this.renderer.domElement);
     this.bloom = new BloomComposer(this.renderer);
@@ -314,6 +322,7 @@ export class Simulation {
     this.sun.shadow.camera.top = 90;
     this.sun.shadow.camera.bottom = -90;
     this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.035;
     this.scene.add(this.sun, this.sun.target);
     this.moon = new THREE.DirectionalLight(0x9db8dd, 0.12);
     this.scene.add(this.moon, this.moon.target);
@@ -682,6 +691,7 @@ export class Simulation {
       ind[5].on = this.rightSignal || this.hazard;
       ind[6].on = this.handbrake;
       ind[7].on = this.vehicle.hasAnyFailedLamp();
+      ind[8].on = this.vehicle.physics.absActive;
       this.vehicle.updateInstruments(now / 1000, { backlit: power.parking, lamps: ind });
 
       const ambientTempC = this.weather === "rain" ? 9 : this.weather === "fog" ? 7 : 15;
@@ -830,7 +840,10 @@ export class Simulation {
     const sunAngle = ((this.timeMinutes - 360) / 720) * Math.PI;
     const elevation = Math.sin(sunAngle);
     const daylight = THREE.MathUtils.clamp(elevation * 1.8 + 0.12, 0, 1);
-    const weatherFactor = this.weather === "clear" ? 1 : this.weather === "cloudy" ? 0.62 : this.weather === "rain" ? 0.42 : 0.48;
+    const weatherTarget = this.weather === "clear" ? 1 : this.weather === "cloudy" ? 0.62 : this.weather === "rain" ? 0.42 : 0.48;
+    // Weather transitions ease in over ~2 s instead of snapping.
+    this.weatherSmooth += (weatherTarget - this.weatherSmooth) * Math.min(1, dt * 0.9);
+    const weatherFactor = this.weatherSmooth;
     this.ambient = Math.max(0.015, daylight * weatherFactor);
     this.nightFactor = 1 - THREE.MathUtils.smoothstep(this.ambient, 0.06, 0.42);
     const night = this.nightFactor;
@@ -841,7 +854,8 @@ export class Simulation {
     (this.scene.fog as THREE.FogExp2).color.copy(sky).lerp(ENV_FOG_NIGHT.setHex(0x0a0c12), night * 0.42);
     let fogDensity = this.weather === "fog" ? 0.019 : this.weather === "rain" ? 0.0046 : this.weather === "cloudy" ? 0.0024 : 0.0012;
     if (night > 0.5) fogDensity *= 0.9;
-    (this.scene.fog as THREE.FogExp2).density = fogDensity;
+    this.fogSmooth += (fogDensity - this.fogSmooth) * Math.min(1, dt * 1.1);
+    (this.scene.fog as THREE.FogExp2).density = this.fogSmooth;
 
     const target = this.vehicle ? this.vehicle.position : ENV_ORIGIN;
     const sunDir = ENV_SUN_DIR.set(Math.cos(sunAngle), Math.max(-0.25, elevation), Math.sin(sunAngle * 0.7) * 0.35).normalize();
@@ -849,7 +863,14 @@ export class Simulation {
     this.sun.target.position.copy(target);
     this.sun.target.updateMatrixWorld();
     this.sun.intensity = Math.max(0, elevation) * SUN_LUX * LUX * weatherFactor;
-    this.sun.color.setHex(elevation < 0.25 ? 0xffb078 : 0xfff2dc);
+    // Sun colour: deep amber at the horizon, gold through the low sun,
+    // warm-neutral white at noon — a smooth three-stop ramp.
+    {
+      const t = THREE.MathUtils.clamp(elevation * 2.1, 0, 1);
+      const c = ENV_SUN_RAMP.setHex(0xff8a3c).lerp(ENV_HEMI_NIGHT.setHex(0xffc98a), Math.min(1, t * 2));
+      if (t > 0.5) c.lerp(ENV_SKY.setHex(0xfff2dc), (t - 0.5) * 2);
+      this.sun.color.copy(c);
+    }
     this.moon.position.copy(target).addScaledVector(sunDir, -250);
     this.moon.target.position.copy(target);
     this.moon.target.updateMatrixWorld();
@@ -1947,6 +1968,9 @@ export class Simulation {
       matrixLed: v ? v.spec.low.tech === "matrix-led" || v.spec.high.tech === "matrix-led" : false,
       matrixReliefOn: this.matrixReliefOn,
       wiperMode: v?.wiperMode ?? "off",
+      absActive: v?.physics.absActive ?? false,
+      suspPitchDeg: (v?.physics.suspPitch ?? 0) * (180 / Math.PI),
+      suspRollDeg: (v?.physics.suspRoll ?? 0) * (180 / Math.PI),
       bloomOn: this.bloom ? this.bloom.enabled : true,
       lateralG: v?.physics.lateralG ?? 0,
       longitudinalG: v?.physics.longitudinalG ?? 0,
@@ -2018,6 +2042,7 @@ const ENV_SKY = new THREE.Color();
 const ENV_DUSK = new THREE.Color();
 const ENV_FOG_NIGHT = new THREE.Color();
 const ENV_HEMI_NIGHT = new THREE.Color();
+const ENV_SUN_RAMP = new THREE.Color();
 const ENV_SUN_DIR = new THREE.Vector3();
 const ENV_ORIGIN = new THREE.Vector3();
 
