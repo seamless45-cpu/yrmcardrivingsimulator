@@ -82,6 +82,12 @@ export class CarPhysics {
   rpm = 900;
   surface: SurfaceState = ROAD_SURFACE;
 
+  /** Sprung-mass suspension states: + = nose up / right side up (lean left). */
+  suspPitch = 0;
+  suspRoll = 0;
+  /** Anti-lock braking currently modulating the pedal. */
+  absActive = false;
+
   /** Active forward gear number (1..6), 0 for N/P, -1 for R. */
   gearIndex = 0;
   /** Seconds remaining of the current torque-cut shift (0 = engaged). */
@@ -109,6 +115,12 @@ export class CarPhysics {
   private idleRpm = 780;
   private redlineRpm = 6600;
   private limiterRpm = 7150;
+  private suspPitchV = 0;
+  private suspRollV = 0;
+  private suspK: number;
+  private suspC: number;
+  private suspSoft = 1;
+  private absPulse = 0;
 
   constructor(private spec: CarPhysicsSpec) {
     const { massKg: m, wheelBase: L } = spec;
@@ -149,6 +161,11 @@ export class CarPhysics {
     this.limiterRpm = this.redlineRpm + 450;
     this.idleRpm = utility ? 680 : 780;
     if (spec.body === "gt" || spec.body === "coupe") this.idleRpm = 850;
+    // Suspension: soft utility springs, firm sports springs (~1 Hz ride).
+    const soft = utility ? 1.45 : sporty ? 0.72 : 1;
+    this.suspSoft = soft;
+    this.suspK = 42 / soft;
+    this.suspC = 2 * Math.sqrt(this.suspK) * 0.62;
   }
 
   get speed(): number {
@@ -177,6 +194,11 @@ export class CarPhysics {
     this.ay = 0;
     this.alphaF = 0;
     this.alphaR = 0;
+    this.suspPitch = 0;
+    this.suspRoll = 0;
+    this.suspPitchV = 0;
+    this.suspRollV = 0;
+    this.absActive = false;
     this.gearbox = { index: 1, target: 1, shiftTimer: 0, pendingIndex: 1 };
     this.gearIndex = 0;
     this.shiftTimer = 0;
@@ -356,13 +378,21 @@ export class CarPhysics {
     // Service brakes: 64/36 front/rear split with electronic brakeforce
     // distribution — under hard deceleration the bias shifts further forward
     // so the rear axle keeps its lateral grip and the car stays planted.
+    // Anti-lock modulates the demand around ~85% of the axle cap so the
+    // tyre never saturates: shorter stops and the car stays steerable.
     const brake = Math.max(0, Math.min(1, input.brake));
     if (brake > 0 && vAbs > 0.02) {
-      const fBrake = brake * this.maxBrake;
+      const absOn = brake > 0.55 && vAbs > 2.6;
+      this.absPulse += dt * 36;
+      const mod = absOn ? 0.7 + 0.3 * (0.5 + 0.5 * Math.sin(this.absPulse)) : 1;
+      this.absActive = absOn;
+      const fBrake = brake * mod * this.maxBrake;
       const s = Math.sign(this.vx);
       const decelShift = 0.1 * Math.max(0, Math.min(1, Math.abs(this.ax) / 8));
       fxF -= s * fBrake * (0.64 + decelShift);
       fxR -= s * fBrake * (0.36 - decelShift);
+    } else {
+      this.absActive = false;
     }
     // Handbrake: locks the rear axle (overspeeds rear slip for rotation).
     const hb = Boolean(input.handbrake);
@@ -377,9 +407,12 @@ export class CarPhysics {
     fxR -= rr * 0.5 + aero * 0.5 + surfaceDrag * 0.5;
 
     // --- Friction circle per axle, then Pacejka-style lateral response with
-    // combined-slip ellipse limiting.
-    const capF = mu * fzF;
-    const capR = mu * fzR * (hb ? 0.62 : 1);
+    // combined-slip ellipse limiting. Grip is load-sensitive: heavily
+    // loaded tyres run at a lower coefficient (real tyre behaviour), which
+    // softens the limit when weight transfers hard.
+    const loadSens = (fz: number) => 1 - 0.000032 * Math.max(0, fz - m * G * 0.5);
+    const capF = mu * loadSens(fzF) * fzF;
+    const capR = mu * loadSens(fzR) * fzR * (hb ? 0.62 : 1);
     const driveCapScale = Math.abs(this.steer) > 0.04 && brake < 0.1 ? 0.88 : 0.96;
     fxF = clamp(fxF, -capF, capF * driveCapScale);
     fxR = clamp(fxR, -capR, capR * driveCapScale);
@@ -443,6 +476,17 @@ export class CarPhysics {
     this.ax = axN;
     this.ay = this.vx * this.yawRate;
     this.wheelSpin = this.vx / this.wheelRadius;
+
+    // --- Sprung-mass suspension: pitch (accel/brake dive & squat) and roll
+    // (cornering lean) spring toward the load-transfer targets. Soft utility
+    // bodies lean more, sports cars stay flat.
+    const softness = this.suspSoft;
+    const pitchT = clamp(this.ax * 0.0125 * softness, -0.055, 0.055);
+    const rollT = clamp(this.ay * 0.011 * softness, -0.055, 0.055);
+    this.suspPitchV += ((pitchT - this.suspPitch) * this.suspK - this.suspPitchV * this.suspC) * dt;
+    this.suspRollV += ((rollT - this.suspRoll) * this.suspK - this.suspRollV * this.suspC) * dt;
+    this.suspPitch += this.suspPitchV * dt;
+    this.suspRoll += this.suspRollV * dt;
   }
 
   /**

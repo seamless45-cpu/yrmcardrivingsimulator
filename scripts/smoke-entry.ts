@@ -353,6 +353,57 @@ export async function runSmoke(): Promise<boolean> {
     sim.setVehicle("ev-2020");
   });
 
+  step("suspension dynamics: dive, squat, roll + ABS", () => {
+    const lights = sim.world?.streetlights ?? [];
+    const v = sim.vehicle;
+    if (!v) throw new Error("no vehicle");
+    // Clear straight stretch: park well south of the first pole and drive north.
+    const anchor = lights[0] ?? { x: v.position.x, z: v.position.z };
+    v.setSpawn(anchor.x, anchor.z - 45, 0, sim.world!.heightAt(anchor.x, anchor.z - 45));
+    v.physics.vx = 0;
+    const ph = v.physics;
+    sim.setTouchControl("brake", 0);
+    sim.setTouchControl("handbrake", 0);
+    sim.setTouchControl("steerLeft", 0);
+    sim.setTouchControl("steerRight", 0);
+    sim.trySetGear("D");
+    sim.setTouchControl("throttle", 1);
+    let maxPitch = 0;
+    for (let i = 0; i < 140; i++) {
+      t += 16;
+      frame(t);
+      if (ph.suspPitch > maxPitch) maxPitch = ph.suspPitch;
+    }
+    sim.setTouchControl("throttle", 0);
+    const sprintSpeed = ph.vx;
+    if (maxPitch <= 0.0015) throw new Error(`no accel squat (maxPitch=${maxPitch.toFixed(4)} vx=${ph.vx.toFixed(2)} ax=${ph.ax.toFixed(2)})`);
+    sim.setTouchControl("brake", 1);
+    let absSeen = false;
+    let minPitch = 0;
+    for (let i = 0; i < 60; i++) {
+      t += 16;
+      frame(t);
+      if (ph.absActive) absSeen = true;
+      if (ph.suspPitch < minPitch) minPitch = ph.suspPitch;
+    }
+    sim.setTouchControl("brake", 0);
+    if (minPitch >= -0.0015) throw new Error(`no brake dive (minPitch=${minPitch.toFixed(5)} vx0=${sprintSpeed.toFixed(2)})`);
+    if (!absSeen) throw new Error(`ABS never engaged (sprint vx=${sprintSpeed.toFixed(2)} m/s)`);
+    // Cornering lean: steady steer at speed should roll the body.
+    sim.setTouchControl("throttle", 0.5);
+    sim.setTouchControl("steerRight", 1);
+    let rolled = false;
+    for (let i = 0; i < 70; i++) {
+      t += 16;
+      frame(t);
+      if (Math.abs(ph.suspRoll) > 0.004) rolled = true;
+    }
+    sim.setTouchControl("steerRight", 0);
+    sim.setTouchControl("throttle", 0);
+    sim.trySetGear("P");
+    if (!rolled) throw new Error("no cornering roll detected");
+  });
+
   step("settings: traffic side, density, render mode", () => {
     sim.setTrafficSide("left");
     sim.setEnvironmentDensity(0.5);

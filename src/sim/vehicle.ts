@@ -164,6 +164,8 @@ export class Vehicle {
   private exteriorGlass: THREE.Mesh[] = [];
   private wheels: THREE.Group[] = [];
   private frontWheelPivots: THREE.Group[] = [];
+  private wheelPivots: THREE.Group[] = [];
+  private wheelPivotBase: { x: number; y: number; z: number }[] = [];
   private lowSpot!: THREE.SpotLight;
   private highSpot!: THREE.SpotLight;
   private fogSpot!: THREE.SpotLight;
@@ -208,6 +210,8 @@ export class Vehicle {
   constructor(scene: THREE.Scene, spec: VehicleSpec, lamps: VehicleLampState) {
     this.spec = spec;
     this.lamps = lamps;
+    // Yaw outermost so suspension pitch/roll tilt in the car's own frame.
+    this.group.rotation.order = "YXZ";
     this.currentVolts = spec.electricalVolts;
     this.instrument = createInstrumentTexture(spec.dashTheme);
     this.physics = new CarPhysics({
@@ -623,6 +627,8 @@ export class Vehicle {
 
       this.group.add(pivot);
       this.wheels.push(wheel);
+      this.wheelPivots.push(pivot);
+      this.wheelPivotBase.push({ x: pivot.position.x, y: pivot.position.y, z: pivot.position.z });
       if (wp.front) this.frontWheelPivots.push(pivot);
     }
   }
@@ -1519,7 +1525,6 @@ export class Vehicle {
     isPaved?: (x: number, z: number) => boolean,
   ): void {
     if (dt <= 0) return;
-    if (Math.abs(this.speed - this.physics.vx) > 0.01) this.physics.reset(this.speed);
     const near = index.nearest(this.position.x, this.position.z);
     const offroad = near.distance > 11.5 && !(isPaved?.(this.position.x, this.position.z) ?? false);
     const surface = offroad ? GRASS_SURFACE : this.wet ? WET_ROAD_SURFACE : ROAD_SURFACE;
@@ -1529,7 +1534,6 @@ export class Vehicle {
     this.speed = this.physics.vx;
     this.steer = this.physics.steer;
     this.heading -= this.physics.yawRate * dt;
-
     // Realistic alternator voltage: ACC battery voltage vs running alternator voltage (slight sag at idle)
     const targetV = this.engineRunning
       ? this.spec.electricalVolts - (this.physics.rpm < 1100 ? 0.35 : 0)
@@ -1556,8 +1560,8 @@ export class Vehicle {
     const pitchTarget = THREE.MathUtils.clamp(-this.physics.longitudinalG * 0.02 * stiffness, -0.055, 0.055);
     this.bodyRoll = THREE.MathUtils.lerp(this.bodyRoll, rollTarget, Math.min(1, dt * 4.5));
     this.bodyPitch = THREE.MathUtils.lerp(this.bodyPitch, pitchTarget, Math.min(1, dt * 4));
-    this.bodyRoot.rotation.z = this.bodyRoll;
-    this.bodyRoot.rotation.x = this.bodyPitch;
+    // NOTE: body pitch/roll are now driven by the suspension model via the
+    // group tilt below — bodyRoot stays level to avoid double-tilting.
 
     // Gear lever & indicator stalk physical animation
     const gearAngle = this.gear === "P" ? -0.35 : this.gear === "R" ? -0.14 : this.gear === "N" ? 0.06 : 0.28;
@@ -1569,6 +1573,22 @@ export class Vehicle {
     this.group.rotation.y = this.heading;
     for (const w of this.wheels) w.rotation.x += this.physics.wheelSpin * dt;
     for (const p of this.frontWheelPivots) p.rotation.y = -this.steer;
+
+    // Body dynamics: brake dive, accel squat and cornering lean tilt the
+    // body group (rotation order YXZ so pitch/roll act in the car's frame).
+    // Wheel pivots counter-rotate and shift so the tyres stay vertical and
+    // planted — the suspension moves the body around the wheels.
+    const pA = this.physics.suspPitch;
+    const rA = this.physics.suspRoll;
+    this.group.rotation.x = -pA;
+    this.group.rotation.z = rA;
+    for (let i = 0; i < this.wheelPivots.length; i++) {
+      const pv = this.wheelPivots[i];
+      const b = this.wheelPivotBase[i];
+      pv.rotation.x = pA;
+      pv.rotation.z = -rA;
+      pv.position.y = b.y - (b.x * rA + b.z * pA);
+    }
     this.steeringWheel.rotation.z = -this.steer * 15;
     this.signalClock += dt;
     this.bobPhase += dt * (2 + Math.abs(this.physics.vx) * 0.35);

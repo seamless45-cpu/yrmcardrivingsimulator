@@ -383,6 +383,9 @@ function DriveSub({ sim, snap }: { sim: Simulation; snap: Snapshot }) {
           <Stat label="Surface" value={snap.surface || "—"} />
           <Stat label="Odometer" value={`${((sim.vehicle?.odometer ?? 0) / 1000).toFixed(2)} km`} />
           <Stat label="Frame Rate" value={`${snap.fps} fps`} />
+          <Stat label="Pitch" value={`${snap.suspPitchDeg >= 0 ? "+" : ""}${snap.suspPitchDeg.toFixed(2)}°`} />
+          <Stat label="Roll" value={`${snap.suspRollDeg >= 0 ? "+" : ""}${snap.suspRollDeg.toFixed(2)}°`} />
+          <Stat label="ABS" value={snap.absActive ? "ACTIVE" : "armed"} tone={snap.absActive ? "warn" : "good"} />
         </div>
       </Section>
 
